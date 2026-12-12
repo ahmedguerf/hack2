@@ -16,7 +16,7 @@ export const POST = route(async (req: Request, { params }: { params: Promise<{ i
     const requester = await db.getUserById(m.user_a);
     if (requester) await evaluateBadges(requester);
     const p = await recordEvents(me.id, ["match_request"]);
-    return json({ match: updated, progress: { xpGained: p.xpGained, completed: p.completed, newBadges: p.newBadges } });
+    return json({ match: updated, progress: { xpGained: p.xpGained, completed: p.completed, awaiting: p.awaiting, newBadges: p.newBadges } });
   }
   return json({ match: updated });
 });

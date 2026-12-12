@@ -11,5 +11,5 @@ export const POST = route(async (req: Request) => {
   if (!CLIENT_EVENTS.has(event)) throw new HttpError(400, "Unknown event");
   if (event === "outing_shared" && me.level < 2) throw new HttpError(403, "Sharing with a match opens at Level 2");
   const p = await recordEvents(me.id, [event]);
-  return json({ progress: { xpGained: p.xpGained, completed: p.completed, newBadges: p.newBadges } });
+  return json({ progress: { xpGained: p.xpGained, completed: p.completed, awaiting: p.awaiting, newBadges: p.newBadges } });
 });

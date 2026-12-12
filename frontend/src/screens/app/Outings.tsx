@@ -7,6 +7,8 @@ import { useToasts } from "../../app/Toasts";
 import { useSocket, emitAck } from "../../app/SocketContext";
 import { Button } from "../../components/Button";
 import { Pill } from "../../components/Pill";
+import { Locked } from "../../components/Locked";
+import { canUse } from "../../lib/access";
 import type { ProgressDelta, PublicUser } from "../../lib/types";
 import { useLive } from "./useProgress";
 
@@ -22,12 +24,14 @@ const COMFORT = ["Very hard", "Hard", "Okay", "Fairly easy", "Easy"];
 
 export default function Outings() {
   const { user } = useAuth();
-  const { data, error } = useLive<{ suggestions: Suggestion[]; sources: { movies: boolean; events: boolean }; city: string | null }>("/society/suggestions");
-  const { data: hist, reload } = useLive<{ outings: Outing[] }>("/society/outings");
+  const open = canUse(user?.level, "outings");
+  const { data, error } = useLive<{ suggestions: Suggestion[]; sources: { movies: boolean; events: boolean }; city: string | null }>(open ? "/society/suggestions" : null);
+  const { data: hist, reload } = useLive<{ outings: Outing[] }>(open ? "/society/outings" : null);
   const [checkIn, setCheckIn] = useState<{ kind: string; title: string; ref: string | null } | null>(null);
   const [share, setShare] = useState<Suggestion | null>(null);
   const navigate = useNavigate();
   if (!user) return null;
+  if (!open) return <Locked feature="outings" />;
 
   const propose = (s: Suggestion) => navigate("/app/events?new=1", { state: { from: s } });
 

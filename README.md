@@ -10,7 +10,7 @@ reconnect-ai/
 └── backend/    Next.js 15 (API routes) + Socket.IO, one Node process   → http://localhost:4000
     ├── server.ts            custom server: Next.js handler + WebSockets on the same port
     ├── src/app/api/**       REST API
-    ├── src/lib/             business logic (AI, stress, gamification, matching, realtime, db)
+    ├── src/lib/             business logic (AI, posture/voice coach, gamification, matching, realtime, db)
     ├── supabase/schema.sql  Postgres schema for Supabase
     └── data/db.json         local JSON store (used when Supabase isn't configured)
 ```
@@ -40,7 +40,7 @@ replies, speech uses the browser's Web Speech API, and data goes to `backend/dat
 2. After examining a patient, the doctor uses the 4-step wizard (`/doctor/new`): patient identity and interests →
    diagnosis + private clinical notes → assessment of 8 social situations → starting level (1-3, suggested from the assessment) and a generated password.
 3. The doctor gives the patient their email + password. The patient signs in at `/login`; there is no patient self-sign-up.
-4. From the patient's page the doctor follows progress (XP, simulations, stress trend, feedback), changes the level, edits notes and resets the password.
+4. From the patient's page the doctor follows progress (XP, simulations, posture & voice trend, challenge photo proofs, feedback), changes the level, edits notes and resets the password.
 
 Clinical data is only returned by `/api/doctor/*` to the patient's own doctor — never to the patient's contacts, and never used for matching.
 
@@ -86,33 +86,55 @@ The patient's city/country are set by the doctor (or `DEFAULT_CITY` / `DEFAULT_C
 | Doctor space: create patients, diagnosis, assessment, set level, follow-up | `frontend/src/screens/doctor/*`, `backend/src/app/api/doctor/*` |
 | **Sage chatbot** with voice input (STT) and spoken replies (TTS) | `screens/app/Sage.tsx`, `api/ai/chat`, `api/ai/stt`, `api/ai/tts` |
 | **Meeting simulation**: interview, presentation, debate, small talk, group discussion (2 AI voices) + AI feedback on clarity/structure/relevance | `screens/app/Simulation.tsx`, `api/simulation/*` |
-| **Calm coach / stress detection** from eyes, mouth, brow, shoulders, posture and fidgeting | `frontend/src/stress/*`, `backend/src/lib/stress.ts`, `api/stress/*` |
-| **Daily challenges, XP, badges, streaks, 3 levels** | `backend/src/lib/gamification.ts`, `screens/app/Challenges.tsx`, `Progress.tsx` |
+| **Posture & voice coach**: shoulders, open/closed hands, face hidden by a hand; pace, repeated words, tone, volume | `frontend/src/stress/*`, `backend/src/lib/stress.ts`, `api/stress/*` |
+| **Daily challenges validated by a photo proof, XP, badges, streaks, 3 levels** | `backend/src/lib/gamification.ts`, `screens/app/Challenges.tsx`, `Progress.tsx` |
 | **Community rooms** (real-time WebSockets), scoped to the user's level | `backend/src/lib/realtime.ts`, `screens/app/Community.tsx` |
 | **Matching + 1:1 real-time chat**, same level only | `backend/src/lib/matching.ts`, `screens/app/Match.tsx`, `DirectChat.tsx` |
-| **Practice coach agent**: picks the next exercise and topic from interests, past feedback and stress (Home) | `backend/src/lib/ai/agents.ts`, `api/ai/coach` |
+| **Practice coach agent**: picks the next exercise and topic from interests, past feedback and posture/voice scores (Home) | `backend/src/lib/ai/agents.ts`, `api/ai/coach` |
 | **Insights agent**: journey summary for the patient (Progress) and for the doctor (patient page) | `api/progress/insights`, `api/doctor/patients/[id]/insights` |
 | **Icebreaker agent**: first-message ideas from shared interests (1:1 chat) | `api/match/[id]/icebreakers` |
 | **Sage RAG + memory**: knowledge base (24 notes, BM25), profile, last simulation, summaries of saved chats | `backend/src/lib/ai/knowledge.ts`, `sage.ts`, `api/ai/chat/*` |
-| **Speech metrics**: words, pace (words/min), fillers, examples, per-answer feedback; pace/fillers feed the stress score | `backend/src/lib/ai/speech-metrics.ts`, `simulation.ts` |
+| **Speech metrics**: words, pace (words/min), fillers, examples, per-answer feedback; pace, repetitions and fillers feed the voice score | `backend/src/lib/ai/speech-metrics.ts`, `simulation.ts` |
 | **Outings**: films in cinemas (TMDB), events (Ticketmaster), activity ideas; social step by level; check-ins | `backend/src/lib/society.ts`, `api/society/*`, `screens/app/Outings.tsx` |
 | **Level 3 community events**: create / join / cancel, capacity, real-time group chat for participants | `backend/src/lib/events.ts`, `api/events/*`, `screens/app/Events.tsx` |
 
-### How stress detection works
+### How the posture & voice coach works
 
-1. The browser runs MediaPipe Face Landmarker (blendshapes) and Pose Landmarker on the webcam, 5×/s.
-   Only numbers are extracted (blink, squint, brow, lip press, shoulder height/tilt, head drop, motion) — video never leaves the device.
-2. The first 8 s calibrate a **personal neutral baseline** (`POST /api/stress/calibrate`, mean + std per feature).
-3. Every 3 s the last window is scored by the backend (`POST /api/stress/analyze`): z-score of each
-   feature against the baseline in the "tense" direction, weighted and mapped to 0–100.
-4. Above `STRESS_THRESHOLD` (default 60), the AI coach pauses the meeting, shows a breathing
-   exercise and says a tip tailored to the main signal (e.g. "let your shoulders drop…").
-5. At the end, the timeline and average are saved (`stress_sessions`) and shown on the progress page.
-   It is a wellbeing nudge, not a medical measurement.
+Two scores from 0 to 100 (higher is better), never a "stress" score:
+
+- **Posture** (webcam, MediaPipe Face + Pose + Hand Landmarker, 5×/s, only numbers leave the device):
+  shoulders raised towards the ears is bad, low and relaxed is good (compared with the person's own
+  6 s calibration); open hands while talking is good, closed/clenched hands is bad; **a hand hiding the face**
+  means strong tension and triggers a calm break straight away.
+- **Voice** (microphone, Web Audio + transcript): speaking too fast (> 165 words/min), repeating words
+  ("I I", "you know you know"), filler words, a very low or very high tone (or far from the person's own
+  usual pitch), very quiet or very loud.
+
+Every 3 s the backend scores the last window (`POST /api/stress/analyze`). Below `POSTURE_ALERT_BELOW` /
+`VOICE_ALERT_BELOW` (45), the simulation pauses and shows a breathing break with a tip for the main reason.
+With the camera off, only the voice is scored. Each answer stores its own posture and voice scores; session
+averages are saved and shown to the patient (Progress) and their doctor.
+
+**Auto-send:** while recording (Sage and simulations), the answer is sent automatically after
+`AUTO_SEND_SILENCE_MS` (8 s) of silence; the recording stops by itself. It is a wellbeing nudge, not a medical measurement.
+
+### Challenge photo proof
+
+Doing a challenge in the app (simulation, breathing, outing…) marks it **"Photo needed"**. The patient validates
+it by sending a photo (resized in the browser to ≤ 1024 px JPEG), which grants the XP
+(`POST /api/challenges/:id/proof`). Challenges without an in-app action (e.g. "Small win") are validated
+by a photo directly. Photos are visible only to the patient and their doctor (`GET /api/proofs/:id`); the
+doctor can reject a proof from the patient's page, which removes the XP (`PATCH /api/doctor/proofs/:id`).
 
 ### Level rules (enforced on the server)
 
 - The doctor sets the patient's level (`assigned_level`). XP can also unlock higher levels (L2 = 300, L3 = 800); moving up is then the patient's choice (`POST /api/progress/level`).
-- Community rooms: a user can only join/post in rooms of their current level.
-- Matching opens at Level 2; suggestions, requests and DMs require **both users at the same level**.
-  If one moves to another level, the chat pauses until they are at the same level again.
+- What each level opens (`backend/src/lib/access.ts`):
+
+  | | Sage, simulations, challenges | Community rooms | Connect (matching + DMs) | Outings | Community events |
+  |---|---|---|---|---|---|
+  | **Level 1** | ✓ | locked | locked | locked | locked |
+  | **Level 2** | ✓ | Level 2 rooms | ✓ | ✓ | locked |
+  | **Level 3** | ✓ | Level 2 + Level 3 rooms | ✓ | ✓ | ✓ |
+
+- Level 2 and Level 3 patients can match and message each other. If one goes back to Level 1, the chat pauses.

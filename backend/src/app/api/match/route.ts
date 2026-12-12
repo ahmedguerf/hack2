@@ -1,3 +1,4 @@
+import { canPeer } from "@/lib/access";
 import { db } from "@/lib/db";
 import { requireUser, publicUser } from "@/lib/auth";
 import { json, route } from "@/lib/http";
@@ -14,7 +15,7 @@ export const GET = route(async (req: Request) => {
     out.push({
       ...m, incoming: m.user_b === me.id, other: publicUser(other),
       shared: compatibility(me, other).shared,
-      canChat: m.status === "accepted" && other.level === me.level,
+      canChat: m.status === "accepted" && canPeer(me.level, other.level),
     });
   }
   return json({ matches: out });

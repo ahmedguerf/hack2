@@ -1,11 +1,11 @@
 import { db } from "./db";
 import { HttpError } from "./core";
+import { assertFeature } from "./access";
 import type { CommunityEvent, User } from "./types";
 
 /** Level 3 community events: only patients currently at Level 3 can see, create, join and chat. */
 export function assertLevel3(me: User) {
-  if (me.role === "doctor") throw new HttpError(403, "Community events are for patients");
-  if (me.level < 3) throw new HttpError(403, "Community events open at Level 3");
+  assertFeature(me, "events");
 }
 
 export async function eventWithPeople(e: CommunityEvent, meId: string) {

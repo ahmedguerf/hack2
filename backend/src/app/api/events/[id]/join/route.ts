@@ -20,7 +20,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
     emitToUser(e.host_id, "event:joined", { eventId: e.id, title: e.title, name: me.display_name });
   }
   const p = await recordEvents(me.id, ["event_join"]);
-  return json({ event: await eventWithPeople(e, me.id), progress: { xpGained: p.xpGained, completed: p.completed, newBadges: p.newBadges } });
+  return json({ event: await eventWithPeople(e, me.id), progress: { xpGained: p.xpGained, completed: p.completed, awaiting: p.awaiting, newBadges: p.newBadges } });
 });
 
 /** Leave an event (the host cancels instead). */

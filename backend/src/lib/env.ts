@@ -28,7 +28,10 @@ export const env = {
   ttsModel: process.env.TTS_MODEL ?? "canopylabs/orpheus-v1-english",
   ttsVoice: process.env.TTS_VOICE ?? "hannah",
 
-  stressThreshold: Number(process.env.STRESS_THRESHOLD ?? 60),
+  // composure coach: a calm break is suggested when the posture or voice score (0-100, higher = better) drops below these
+  postureAlert: Number(process.env.POSTURE_ALERT_BELOW ?? 45),
+  voiceAlert: Number(process.env.VOICE_ALERT_BELOW ?? 45),
+  autoSendSilenceMs: Number(process.env.AUTO_SEND_SILENCE_MS ?? 8000),
 
   // real-world suggestions (free keys): TMDB for films now in cinemas, Ticketmaster Discovery for events
   tmdbKey: process.env.TMDB_API_KEY ?? "",

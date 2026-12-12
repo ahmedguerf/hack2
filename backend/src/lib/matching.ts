@@ -1,10 +1,10 @@
 import { db } from "./db";
 import { publicUser } from "./auth";
 import type { User } from "./types";
+import { canPeer, PEER_LEVELS } from "./access";
 
 /**
- * Interest- and comfort-based matching. Candidates are restricted to users at the SAME level
- * (same progress), never on health information.
+ * Interest- and comfort-based matching between Level 2 and Level 3 patients, never on health information.
  */
 export function compatibility(a: User, b: User) {
   const A = new Set(a.interests.map((s) => s.toLowerCase()));
@@ -20,7 +20,8 @@ export function compatibility(a: User, b: User) {
 }
 
 export async function suggestions(me: User) {
-  const [peers, mine] = await Promise.all([db.listUsersByLevel(me.level), db.listMatches(me.id)]);
+  const [lists, mine] = await Promise.all([Promise.all(PEER_LEVELS.map((l) => db.listUsersByLevel(l))), db.listMatches(me.id)]);
+  const peers = lists.flat().filter((u) => canPeer(me.level, u.level));
   const taken = new Set(mine.filter((m) => m.status !== "declined").flatMap((m) => [m.user_a, m.user_b]));
   return peers
     .filter((u) => u.id !== me.id && !taken.has(u.id))
@@ -28,7 +29,7 @@ export async function suggestions(me: User) {
       const c = compatibility(me, u);
       const why = c.shared.length
         ? `You both like ${c.shared.slice(0, 3).join(", ")}${me.language === u.language ? ` and speak ${u.language}` : ""}.`
-        : `Same level as you${me.language === u.language ? `, speaks ${u.language}` : ""}.`;
+        : `Also on the Connect path${me.language === u.language ? `, speaks ${u.language}` : ""}.`;
       return { user: publicUser(u), score: c.score, shared: c.shared, why };
     })
     .sort((a, b) => b.score - a.score)

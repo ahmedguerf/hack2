@@ -1,12 +1,14 @@
 import { db } from "@/lib/db";
+import { isValidated } from "@/lib/types";
 import { requireUser } from "@/lib/auth";
 import { json, route } from "@/lib/http";
 import { BADGES, LEVELS, userUnlockedLevel } from "@/lib/gamification";
+import { composureStats, composureTrend } from "@/lib/composure";
 
 export const GET = route(async (req: Request) => {
   const me = await requireUser(req);
   const [badges, completions, practice, stress] = await Promise.all([
-    db.listBadges(me.id), db.listCompletions(me.id), db.listPracticeSessions(me.id), db.listStressSessions(me.id),
+    db.listBadges(me.id), db.listCompletions(me.id).then((cs) => cs.filter(isValidated)), db.listPracticeSessions(me.id), db.listStressSessions(me.id),
   ]);
   const owned = new Map(badges.map((b) => [b.badge_id, b.created_at]));
   const unlocked = userUnlockedLevel(me);
@@ -19,9 +21,9 @@ export const GET = route(async (req: Request) => {
       challengesCompleted: completions.length,
       simulations: practice.filter((p) => p.kind === "meeting").length,
       chats: practice.filter((p) => p.kind === "chat").length,
-      avgStress: stress.length ? Math.round(stress.reduce((a, s) => a + s.avg_score, 0) / stress.length) : null,
+      ...composureStats(stress),
     },
     recentSessions: practice.slice(0, 8).map(({ transcript: _t, ...p }) => p),
-    stressTrend: stress.slice(0, 15).reverse().map((s) => ({ date: s.created_at, avg: s.avg_score, peak: s.peak_score, scenario: s.scenario })),
+    composureTrend: composureTrend(stress),
   });
 });

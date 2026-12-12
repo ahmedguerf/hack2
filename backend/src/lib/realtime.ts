@@ -3,6 +3,7 @@ import { assertCanChat } from "./events";
 import { db } from "./db";
 import { userFromToken } from "./auth";
 import { getRoom } from "./community";
+import { canEnterRoom, canPeer } from "./access";
 import { HttpError, now, uid } from "./core";
 import { recordEvents } from "./gamification";
 import type { User } from "./types";
@@ -12,8 +13,8 @@ import type { User } from "./types";
  * The io instance lives on globalThis so Next route bundles can emit too.
  *
  * Rules enforced server-side on every join and every message:
- *  - community rooms: room.level must equal the user's current level
- *  - direct messages: match accepted, user is part of it, and both users are at the SAME level
+ *  - community rooms: open at Level 2; Level 3 can also enter Level 2 rooms (see access.ts)
+ *  - direct messages: match accepted, user is part of it, and both users are at Level 2 or 3
  */
 const g = globalThis as unknown as { __io?: Server };
 export const getIO = () => g.__io;
@@ -31,7 +32,7 @@ export async function assertCanDm(me: User, matchId: string) {
   if (match.status !== "accepted") throw new HttpError(403, "This match hasn't been accepted yet");
   const other = await db.getUserById(match.user_a === me.id ? match.user_b : match.user_a);
   if (!other) throw new HttpError(404, "User not found");
-  if (other.level !== me.level) throw new HttpError(403, "Chat is only available while you are both at the same level");
+  if (!canPeer(me.level, other.level)) throw new HttpError(403, "Messages are available while you are both at Level 2 or 3");
   return { match, other };
 }
 
@@ -78,7 +79,7 @@ export function registerRealtime(io: Server) {
       const me = await freshUser(socket);
       const room = getRoom(roomId);
       if (!room) throw new HttpError(404, "Room not found");
-      if (room.level !== me.level) throw new HttpError(403, "This room is for members at another level");
+      if (!canEnterRoom(me.level, room.level)) throw new HttpError(403, "This room is for members at another level");
       for (const r of socket.rooms) if (r.startsWith("community:")) { socket.leave(r); emitPresence(io, r); }
       socket.join(`community:${room.id}`);
       emitPresence(io, `community:${room.id}`);
@@ -88,13 +89,13 @@ export function registerRealtime(io: Server) {
       const me = await freshUser(socket);
       const room = getRoom(roomId);
       const text = clean(content);
-      if (!room || room.level !== me.level) throw new HttpError(403, "You can't post in this room");
+      if (!room || !canEnterRoom(me.level, room.level)) throw new HttpError(403, "You can't post in this room");
       if (!text) throw new HttpError(400, "Empty message");
       const msg = { id: uid(), room: `community:${room.id}`, user_id: me.id, display_name: me.display_name, content: text, created_at: now() };
       await db.addMessage(msg);
       io.to(msg.room).emit("community:message", msg);
       const p = await recordEvents(me.id, room.kind === "event" ? ["community_message", "community_event_message"] : ["community_message"]);
-      if (p.completed.length || p.newBadges.length) socket.emit("progress:update", p);
+      if (p.awaiting.length || p.newBadges.length) socket.emit("progress:update", { xpGained: p.xpGained, completed: p.completed, awaiting: p.awaiting, newBadges: p.newBadges });
     });
 
     handle(socket, "dm:join", async ({ matchId }) => {
@@ -113,7 +114,7 @@ export function registerRealtime(io: Server) {
       io.to(msg.room).emit("dm:message", msg);
       emitToUser(other.id, "dm:notify", { matchId: match.id, from: me.display_name });
       const p = await recordEvents(me.id, ["dm_message"]);
-      if (p.completed.length || p.newBadges.length) socket.emit("progress:update", p);
+      if (p.awaiting.length || p.newBadges.length) socket.emit("progress:update", { xpGained: p.xpGained, completed: p.completed, awaiting: p.awaiting, newBadges: p.newBadges });
     });
 
     // Level 3 community events: group chat for host + participants
@@ -132,7 +133,7 @@ export function registerRealtime(io: Server) {
       await db.addMessage(msg);
       io.to(msg.room).emit("event:message", msg);
       const p = await recordEvents(me.id, ["event_message"]);
-      if (p.completed.length || p.newBadges.length) socket.emit("progress:update", p);
+      if (p.awaiting.length || p.newBadges.length) socket.emit("progress:update", { xpGained: p.xpGained, completed: p.completed, awaiting: p.awaiting, newBadges: p.newBadges });
     });
 
     socket.on("typing", ({ room }: { room: string }) => {

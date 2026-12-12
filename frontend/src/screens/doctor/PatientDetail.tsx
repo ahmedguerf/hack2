@@ -6,6 +6,8 @@ import { useToasts } from "../../app/Toasts";
 import { Button } from "../../components/Button";
 import { Pill } from "../../components/Pill";
 import { InsightsCard } from "../../components/InsightsCard";
+import { ComposureTrend, composureLabel, type ComposurePoint } from "../../components/ComposureTrend";
+import { ProofImage } from "../../components/ProofUpload";
 import { ASSESSMENT_AREAS, LEVEL_INFO, SCALE, generatePassword } from "../../lib/profile";
 
 type Detail = {
@@ -13,9 +15,11 @@ type Detail = {
     onboarding: { diagnosed?: string; notes?: string; assessment?: Record<string, string | null>; assessed_at?: string } };
   unlockedLevel: number;
   stats: { challengesCompleted: number; badges: number; simulations: number };
-  recentSessions: { id: string; scenario: string; kind: string; feedback: { summary?: string; clarity?: number; structure?: number; relevance?: number } | null; avg_stress: number | null; created_at: string }[];
-  stressTrend: { date: string; avg: number; peak: number; scenario: string; alerts: number }[];
+  recentSessions: { id: string; scenario: string; kind: string; feedback: { summary?: string; clarity?: number; structure?: number; relevance?: number; composure?: { posture: number | null; voice: number | null } } | null; created_at: string }[];
+  composureTrend: ComposurePoint[];
+  proofs: { id: string; challenge_id: string; challenge_title: string; date: string; note: string | null; status: "submitted" | "rejected"; review_note: string | null; created_at: string }[];
 };
+
 
 export default function PatientDetail() {
   const { id = "" } = useParams();
@@ -33,6 +37,12 @@ export default function PatientDetail() {
 
   const patch = async (body: Record<string, unknown>, msg: string) => {
     try { await api(`/doctor/patients/${id}`, { method: "PATCH", body }); toast(msg); load(); } catch (e) { toast((e as Error).message); }
+  };
+  const rejectProof = async (proofId: string) => {
+    const note = window.prompt("Reason for rejecting this proof (optional)") ;
+    if (note === null) return;
+    try { await api(`/doctor/proofs/${proofId}`, { method: "PATCH", body: { status: "rejected", note } }); toast("Proof rejected, XP removed"); load(); }
+    catch (e) { toast((e as Error).message); }
   };
   const resetPassword = async () => {
     const pw = generatePassword();
@@ -95,15 +105,9 @@ export default function PatientDetail() {
           })}
         </div>
         <div className="card">
-          <h2 className="card__title">Stress during simulations</h2>
-          {d.stressTrend.length ? (
-            <div className="spark">
-              {d.stressTrend.map((s, i) => (
-                <div key={i} className={`spark__bar ${s.avg >= 60 ? "spark__bar--high" : ""}`} style={{ height: `${Math.max(4, s.avg)}%` }}
-                  title={`${s.scenario} · ${new Date(s.date).toLocaleDateString()} · avg ${s.avg}, peak ${s.peak}, ${s.alerts} calm prompts`} />
-              ))}
-            </div>
-          ) : <p className="muted">No simulation with the calm coach yet.</p>}
+          <h2 className="card__title">Posture & voice during simulations</h2>
+          <p className="muted">0-100 per session, higher is better. Posture: shoulders, open hands, face visible. Voice: pace, repeated words, tone.</p>
+          <ComposureTrend data={d.composureTrend} empty="No simulation measured yet." />
           <h2 className="card__title" style={{ marginTop: 8 }}>Recent sessions</h2>
           {d.recentSessions.length ? d.recentSessions.map((s) => (
             <div key={s.id} className="row" style={{ alignItems: "flex-start" }}>
@@ -111,11 +115,31 @@ export default function PatientDetail() {
               <p className="muted" style={{ flex: 1 }}>
                 {new Date(s.created_at).toLocaleDateString()}
                 {s.feedback?.clarity != null && ` · clarity ${s.feedback.clarity}, structure ${s.feedback.structure}, relevance ${s.feedback.relevance}`}
-                {s.avg_stress != null && ` · stress ${s.avg_stress}`}
+                {composureLabel(s.feedback) && ` · ${composureLabel(s.feedback)}`}
               </p>
             </div>
           )) : <p className="muted">No sessions yet.</p>}
         </div>
+      </div>
+
+      <div className="card">
+        <h2 className="card__title">Challenge proofs</h2>
+        <p className="muted">Photos sent by the patient to validate their challenges. Reject a proof if it doesn't show the challenge: the XP is removed.</p>
+        {d.proofs.length ? (
+          <div className="proof-grid">
+            {d.proofs.map((x) => (
+              <div key={x.id} className={`proof-card ${x.status === "rejected" ? "proof-card--rejected" : ""}`}>
+                <ProofImage id={x.id} />
+                <b style={{ fontSize: 13 }}>{x.challenge_title}</b>
+                <span className="muted" style={{ fontSize: 12 }}>{new Date(x.created_at).toLocaleString()}</span>
+                {x.note && <span style={{ fontSize: 13 }}>“{x.note}”</span>}
+                {x.status === "rejected"
+                  ? <Pill tone="mist">Rejected{x.review_note ? `: ${x.review_note}` : ""}</Pill>
+                  : <Button variant="secondary" className="btn--sm" onClick={() => rejectProof(x.id)}>Reject</Button>}
+              </div>
+            ))}
+          </div>
+        ) : <p className="muted">No proof sent yet.</p>}
       </div>
 
       <div className="card">

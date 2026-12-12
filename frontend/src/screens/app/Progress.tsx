@@ -6,23 +6,23 @@ import { Button } from "../../components/Button";
 import { Pill } from "../../components/Pill";
 import { BadgeIcon } from "../../components/BadgeIcon";
 import { InsightsCard } from "../../components/InsightsCard";
+import { ComposureTrend, composureLabel } from "../../components/ComposureTrend";
 import type { Me } from "../../lib/types";
 import { useProgress } from "./useProgress";
 
 const SCENARIO_NAMES: Record<string, string> = { job_interview: "Job interview", presentation: "Presentation", group_discussion: "Group discussion", debate: "Debate", small_talk: "Small talk", sage: "Chat with Sage" };
 
 export default function Progress() {
-  const { setUser, config } = useAuth();
+  const { setUser } = useAuth();
   const { toast } = useToasts();
   const { data: p, reload } = useProgress();
   if (!p) return <p className="muted">Loading…</p>;
-  const threshold = config?.stressThreshold ?? 60;
 
   const switchLevel = async (level: number) => {
     try {
       const r = await api<{ user: Me }>("/progress/level", { body: { level } });
       setUser(r.user); reload();
-      toast(`You're now at Level ${level}. Community rooms and matches follow your level.`);
+      toast(level === 1 ? "You're now at Level 1: private practice." : level === 2 ? "You're now at Level 2: community, connect and outings are open." : "You're now at Level 3: everything is open, including community events.");
     } catch (e) { toast((e as Error).message); }
   };
 
@@ -63,21 +63,14 @@ export default function Progress() {
         <div className="card"><p className="muted">Challenges done</p><p className="stat">{p.stats.challengesCompleted}</p></div>
         <div className="card"><p className="muted">Simulations</p><p className="stat">{p.stats.simulations}</p></div>
         <div className="card"><p className="muted">Sage conversations</p><p className="stat">{p.stats.chats}</p></div>
-        <div className="card"><p className="muted">Average stress score</p><p className="stat">{p.stats.avgStress ?? "—"}</p></div>
+        <div className="card"><p className="muted">Posture · voice</p><p className="stat">{p.stats.avgPosture ?? "—"} · {p.stats.avgVoice ?? "—"}</p><p className="muted">average /100, higher is better</p></div>
       </div>
 
       <div className="grid grid--2">
         <div className="card">
-          <h2 className="card__title">Stress during simulations</h2>
-          <p className="muted">Average score per session (0–100, relative to your own calm baseline). Orange bars went above your threshold of {threshold}.</p>
-          {p.stressTrend.length ? (
-            <div className="spark">
-              {p.stressTrend.map((s, i) => (
-                <div key={i} className={`spark__bar ${s.avg >= threshold ? "spark__bar--high" : ""}`} style={{ height: `${Math.max(4, s.avg)}%` }}
-                  title={`${SCENARIO_NAMES[s.scenario] ?? s.scenario} · ${new Date(s.date).toLocaleDateString()} · avg ${s.avg}, peak ${s.peak}`} />
-              ))}
-            </div>
-          ) : <p className="muted">Turn on the calm coach in a simulation to see your trend here.</p>}
+          <h2 className="card__title">Posture & voice during simulations</h2>
+          <p className="muted">Average per session, 0-100 (higher is better). Posture: relaxed shoulders, open hands, face visible. Voice: calm pace, no repeated words, steady tone.</p>
+          <ComposureTrend data={p.composureTrend} names={SCENARIO_NAMES} empty="Practise a simulation to see your trend here." />
         </div>
         <div className="card">
           <h2 className="card__title">Recent sessions</h2>
@@ -85,7 +78,7 @@ export default function Progress() {
             <div key={s.id} className="row" style={{ alignItems: "flex-start" }}>
               <Pill tone="mist">{SCENARIO_NAMES[s.scenario] ?? s.scenario}</Pill>
               <div style={{ flex: 1 }}>
-                <p className="muted">{new Date(s.created_at).toLocaleString()}{s.avg_stress != null && ` · stress ${s.avg_stress}`}</p>
+                <p className="muted">{new Date(s.created_at).toLocaleString()}{composureLabel(s.feedback) && ` · ${composureLabel(s.feedback)}`}</p>
                 {s.feedback?.summary && <p style={{ font: "400 13px/19px var(--font-ui)" }}>{s.feedback.summary}</p>}
               </div>
             </div>

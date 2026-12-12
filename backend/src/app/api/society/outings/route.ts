@@ -1,5 +1,6 @@
 import { db } from "@/lib/db";
 import { requireUser } from "@/lib/auth";
+import { assertFeature } from "@/lib/access";
 import { body, HttpError, json, now, route, uid } from "@/lib/http";
 import { recordEvents } from "@/lib/gamification";
 import type { Outing } from "@/lib/types";
@@ -7,12 +8,13 @@ import type { Outing } from "@/lib/types";
 /** GET: the patient's outing check-ins. POST: check in after an outing (how it went). */
 export const GET = route(async (req: Request) => {
   const me = await requireUser(req);
+  assertFeature(me, "outings");
   return json({ outings: await db.listOutings(me.id) });
 });
 
 export const POST = route(async (req: Request) => {
   const me = await requireUser(req);
-  if (me.role === "doctor") throw new HttpError(403, "For patients");
+  assertFeature(me, "outings");
   const b = await body<Partial<Outing>>(req);
   const title = String(b.title ?? "").trim().slice(0, 160);
   if (!title) throw new HttpError(400, "What did you go to?");
@@ -25,5 +27,5 @@ export const POST = route(async (req: Request) => {
   if (withWhom === "match") events.push("outing_with_match");
   if (withWhom === "group") events.push("outing_group");
   const p = await recordEvents(me.id, events);
-  return json({ outing, progress: { xpGained: p.xpGained, completed: p.completed, newBadges: p.newBadges } }, 201);
+  return json({ outing, progress: { xpGained: p.xpGained, completed: p.completed, awaiting: p.awaiting, newBadges: p.newBadges } }, 201);
 });

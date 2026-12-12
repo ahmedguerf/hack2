@@ -2,16 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Camera, CameraOff, Lock, Mic, PhoneOff, RefreshCw, Send, Square, Wind } from "lucide-react";
 import { api } from "../../lib/api";
-import { stopSpeaking, useListener, useSpeaker } from "../../lib/voice";
-import { useStressMonitor, type StressResult } from "../../stress/useStressMonitor";
+import { recordingProblemMessage, stopSpeaking, useListener, useSpeaker, type Recording } from "../../lib/voice";
+import { useStressMonitor, type Axis, type StressResult } from "../../stress/useStressMonitor";
 import { useAuth } from "../../app/AuthContext";
 import { useToasts } from "../../app/Toasts";
 import { Button } from "../../components/Button";
 import { Pill } from "../../components/Pill";
 import type { ProgressDelta, Scenario } from "../../lib/types";
-import { countWords, speechSignal, type SpeechSignal } from "../../lib/speech";
+import { countWords } from "../../lib/speech";
 
-type Turn = { role: "user" | "assistant"; name?: string; content: string; durationMs?: number | null; stress?: number | null };
+type Turn = { role: "user" | "assistant"; name?: string; content: string; durationMs?: number | null; posture?: number | null; voice?: number | null; repetitions?: number | null };
 type Feedback = { clarity: number; structure: number; relevance: number; summary: string; strengths: string[]; suggestions: string[]; metrics?: Metrics; answers?: Review[] };
 
 /* ---------------- setup ---------------- */
@@ -36,7 +36,7 @@ function Setup({ onStart }: { onStart: (s: Scenario, topic: string | undefined, 
         <div className="page-head__text">
           <p className="eyebrow">AI practice · simulations</p>
           <h1 className="page-title">Meeting simulation</h1>
-          <p className="page-sub">Rehearse real situations with AI participants who speak out loud. The optional calm coach watches for signs of tension (eyes, mouth, shoulders, posture) and invites you to relax.</p>
+          <p className="page-sub">Rehearse real situations with AI participants who speak out loud. The coach scores two things: your posture (shoulders, open or closed hands, face visible) and your voice (pace, repeated words, tone). Your answer is sent automatically after 8 seconds of silence.</p>
         </div>
       </div>
       <div className="grid grid--3">
@@ -76,8 +76,21 @@ function Setup({ onStart }: { onStart: (s: Scenario, topic: string | undefined, 
 }
 
 /* ---------------- live meeting ---------------- */
-type LastAnswer = { words: number; wpm: number | null; fillers: number; hasExample: boolean; tooShort: boolean };
-const SPEECH_ALERT_WPM = 185; // without camera, pace alone can trigger a calm break
+type LastAnswer = { words: number; wpm: number | null; fillers: number; repetitions: number; hasExample: boolean; tooShort: boolean };
+
+/** One score bar: 0-100, higher is better. */
+function AxisMeter({ label, axis, below }: { label: string; axis: Axis | undefined; below: number }) {
+  const v = axis?.score;
+  const color = v == null ? "#ffffff55" : v < below ? "#f59e0b" : v < 70 ? "#9ccbff" : "#4ade80";
+  return (
+    <div className="axis">
+      <div className="row row--between"><span>{label}</span><span>{v == null ? "—" : `${v}/100`}</span></div>
+      <div className="bar"><div className="bar__fill" style={{ width: `${v ?? 0}%`, background: color }} /></div>
+      {axis?.reasons.slice(0, 2).map((r) => <span key={r} className="axis__bad">• {r}</span>)}
+      {axis?.positives.slice(0, 2).map((r) => <span key={r} className="axis__good">✓ {r}</span>)}
+    </div>
+  );
+}
 
 function Live({ scenario, topic, coach: coachInitial, onEnd }: {
   scenario: Scenario; topic?: string; coach: boolean;
@@ -86,69 +99,53 @@ function Live({ scenario, topic, coach: coachInitial, onEnd }: {
   const { user, config } = useAuth();
   const { toast } = useToasts();
   const { say, speaking } = useSpeaker();
-  const mic = useListener(user?.language === "fr" ? "fr-FR" : "en-US");
   const [transcript, setTranscript] = useState<Turn[]>([]);
   const tRef = useRef<Turn[]>([]);
   const [speaker, setSpeaker] = useState<string | null>(null);
   const [caption, setCaption] = useState("");
   const [waiting, setWaiting] = useState(false);
   const [input, setInput] = useState("");
-  const [coach, setCoach] = useState(coachInitial);
+  const [camera, setCamera] = useState(coachInitial);
   const [calm, setCalm] = useState<StressResult | null>(null);
   const calmRef = useRef(false);
   const [lastAnswer, setLastAnswer] = useState<LastAnswer | null>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
-  // live speech measures (words, pace, fillers) while the mic is open
-  const micStart = useRef<number | null>(null);
-  const speechRef = useRef<SpeechSignal | null>(null);
-  const [live, setLive] = useState<SpeechSignal | null>(null);
-  const lastSpeechAlert = useRef(0);
+  const below = config?.alertBelow ?? { posture: 45, voice: 45 };
 
   const push = (t: Turn) => { tRef.current = [...tRef.current, t]; setTranscript(tRef.current); };
 
+  // the answer is sent automatically after a silence (8 s by default)
+  const autoSend = useRef<(r: Recording) => void>(() => undefined);
+  const mic = useListener(user?.language === "fr" ? "fr-FR" : "en-US", { onAutoStop: (r) => autoSend.current(r) });
+
   // camera
   useEffect(() => {
-    if (!coach) return;
+    if (!camera) return;
     let stopped = false;
     navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } }).then((stream) => {
       if (stopped) return stream.getTracks().forEach((t) => t.stop());
       streamRef.current = stream;
       if (videoRef.current) { videoRef.current.srcObject = stream; videoRef.current.play().catch(() => null); }
-    }).catch(() => { toast("Camera unavailable: continuing with voice-only calm coach."); setCoach(false); });
+    }).catch(() => { toast("Camera unavailable: the coach will follow your voice only."); setCamera(false); });
     return () => { stopped = true; streamRef.current?.getTracks().forEach((t) => t.stop()); streamRef.current = null; };
-  }, [coach, toast]);
+  }, [camera, toast]);
 
-  /** Stress detected: stop talking (mic + AI), keep what was said, and start a guided breathing break. */
+  /** Tension detected: stop talking (mic + AI), keep what was said, and start a guided breathing break. */
   const onAlert = useCallback(async (r: StressResult) => {
     if (calmRef.current) return;
     calmRef.current = true;
     setCalm(r);
     stopSpeaking();
     if (mic.listening) {
-      const text = await mic.stop();
-      micStart.current = null; speechRef.current = null; setLive(null);
-      if (text) setInput((x) => (x ? x + " " : "") + text);
+      const rec = await mic.stop();
+      if (rec.text) setInput((x) => (x ? x + " " : "") + rec.text);
     }
     say(`Let's pause for a moment. ${r.tip ?? "Breathe in slowly for four, and out for six."}`, "hannah", 0.9);
   }, [mic, say]);
   const closeCalm = () => { calmRef.current = false; setCalm(null); stopSpeaking(); };
-  const stress = useStressMonitor(videoRef, coach, onAlert, speechRef);
-
-  // update live speech measures every 500 ms while speaking; voice-only alert when the camera is off
-  useEffect(() => {
-    if (!mic.listening) { speechRef.current = null; setLive(null); return; }
-    const id = window.setInterval(() => {
-      const sig = speechSignal(mic.interim, micStart.current);
-      speechRef.current = sig; setLive(sig);
-      if (!coach && sig.wpm && sig.wpm >= SPEECH_ALERT_WPM && sig.words >= 15 && Date.now() - lastSpeechAlert.current > 25000) {
-        lastSpeechAlert.current = Date.now();
-        onAlert({ score: 0, alert: true, threshold: 0, reasons: [`You're speaking fast (${sig.wpm} words/min)`], tip: "You're speaking quickly. Breathe in for four, out for six, then finish your sentence slowly.", tracking: { face: false, pose: false } });
-      }
-    }, 500);
-    return () => clearInterval(id);
-  }, [mic.listening, mic.interim, coach, onAlert]);
+  const coach = useStressMonitor(videoRef, camera, onAlert, mic.signal);
 
   const aiTurn = useCallback(async () => {
     setWaiting(true);
@@ -165,29 +162,34 @@ function Live({ scenario, topic, coach: coachInitial, onEnd }: {
   useEffect(() => { aiTurn(); return () => stopSpeaking(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { logRef.current?.scrollTo({ top: logRef.current.scrollHeight }); }, [transcript]);
 
-  const answer = async (text: string, durationMs: number | null = null) => {
+  /** Send an answer; spoken answers carry their duration and posture/voice scores. */
+  const answer = async (text: string, rec?: Recording) => {
     if (!text.trim() || calmRef.current) return;
-    push({ role: "user", content: text.trim(), durationMs, stress: stress.result?.score ?? null });
+    const scores = rec ? await coach.scoreAnswer(rec.voice) : { posture: coach.result?.posture.score ?? null, voice: null };
+    push({ role: "user", content: text.trim(), durationMs: rec?.durationMs ?? null, posture: scores.posture, voice: scores.voice, repetitions: rec?.voice.repetitions ?? null });
     setInput("");
     await aiTurn(); // in a group, the AI participants take turns
   };
 
+  const finishRecording = (rec: Recording) => {
+    const text = (input ? input + " " : "") + rec.text;
+    if (rec.text) { answer(text, rec); return; }
+    const msg = recordingProblemMessage(rec);
+    if (msg) toast(msg);
+  };
+  autoSend.current = (rec) => { if (!calmRef.current) finishRecording(rec); };
+
   const toggleMic = async () => {
-    if (mic.listening) {
-      const started = micStart.current;
-      micStart.current = null;
-      const text = await mic.stop();
-      const durationMs = started ? Date.now() - started : null;
-      if (text) answer((input ? input + " " : "") + text, durationMs); else toast("I didn't catch that. Try again or type.");
-    } else {
+    if (mic.listening) finishRecording(await mic.stop());
+    else {
       stopSpeaking();
-      try { await mic.start(); micStart.current = Date.now(); } catch (e) { toast((e as Error).message); }
+      try { await mic.start(); } catch (e) { toast((e as Error).message); }
     }
   };
 
-  const end = () => { stopSpeaking(); if (mic.listening) mic.stop(); onEnd(tRef.current, stress.snapshot()); };
-  const score = stress.result?.score ?? 0;
-  const color = score >= (stress.result?.threshold ?? 60) ? "#f59e0b" : score > 35 ? "#9ccbff" : "#4ade80";
+  const end = () => { stopSpeaking(); if (mic.listening) mic.stop(); onEnd(tRef.current, coach.snapshot()); };
+  const live = mic.listening ? mic.signal() : null;
+  const silentLeft = mic.listening && mic.silentFor != null && mic.silentFor > 2000 ? Math.max(0, Math.ceil((mic.silenceMs - mic.silentFor) / 1000)) : null;
 
   return (
     <>
@@ -210,30 +212,33 @@ function Live({ scenario, topic, coach: coachInitial, onEnd }: {
               </div>
             ))}
             <div className={`vtile ${mic.listening ? "vtile--speaking" : ""}`}>
-              {coach ? <video ref={videoRef} muted playsInline /> : <div className="vtile__avatar">{user?.display_name[0]}</div>}
-              {coach && (
-                <div className="stress-meter">
-                  {stress.phase === "loading" && <span>Loading calm coach…</span>}
-                  {stress.phase === "calibrating" && <>
-                    <span>Calibrating: sit naturally, face and shoulders visible</span>
-                    <div className="bar"><div className="bar__fill" style={{ width: `${stress.calibProgress * 100}%` }} /></div>
-                  </>}
-                  {stress.phase === "tracking" && <>
-                    <span>Tension {score}/100</span>
-                    <div className="bar"><div className="bar__fill" style={{ width: `${score}%`, background: color }} /></div>
-                    {!stress.result?.tracking.face && <span style={{ fontWeight: 400 }}>Face not visible</span>}
-                    {stress.result && stress.result.tracking.face && !stress.result.tracking.pose && <span style={{ fontWeight: 400 }}>Shoulders not visible: sit back a little</span>}
-                    {stress.result?.reasons.map((r) => <span key={r} style={{ fontWeight: 400 }}>• {r}</span>)}
-                  </>}
-                  {stress.phase === "error" && <span style={{ fontWeight: 400 }}>{stress.error}</span>}
+              {camera ? <video ref={videoRef} muted playsInline /> : <div className="vtile__avatar">{user?.display_name[0]}</div>}
+              <div className="stress-meter">
+                {coach.phase === "loading" && <span>Loading posture coach…</span>}
+                {coach.phase === "calibrating" && <>
+                  <span>Calibrating: sit naturally, face, shoulders and hands visible</span>
+                  <div className="bar"><div className="bar__fill" style={{ width: `${coach.calibProgress * 100}%` }} /></div>
+                </>}
+                {(coach.phase === "tracking" || coach.phase === "voice-only") && <>
+                  {coach.phase === "tracking" && <AxisMeter label="Posture" axis={coach.result?.posture} below={below.posture} />}
+                  <AxisMeter label="Voice" axis={coach.result?.voice} below={below.voice} />
+                  {coach.phase === "tracking" && coach.result && !coach.result.tracking.pose && <span style={{ fontWeight: 400 }}>Shoulders not visible: sit back a little</span>}
+                </>}
+                {coach.phase === "error" && <span style={{ fontWeight: 400 }}>{coach.error}</span>}
+              </div>
+              {mic.listening && (
+                <div className="vtile__caption">
+                  <div className="mic-level"><div style={{ width: `${Math.round(mic.level * 100)}%` }} /></div>
+                  {mic.interim || (mic.heard ? "Listening…" : "Listening… start speaking when you're ready")}
                 </div>
               )}
-              {mic.listening && <div className="vtile__caption">{mic.interim || "Listening…"}</div>}
               {live && (
                 <div className="speech-meter">
                   <span>{live.words} words</span>
-                  {live.wpm && <span className={live.wpm > 170 ? "warn" : ""}>{live.wpm} words/min</span>}
-                  {live.fillers > 0 && <span className={live.fillers >= 3 ? "warn" : ""}>{live.fillers} filler{live.fillers > 1 ? "s" : ""}</span>}
+                  {live.wpm && <span className={live.wpm > 165 ? "warn" : ""}>{live.wpm} words/min</span>}
+                  {live.repetitions > 0 && <span className="warn">{live.repetitions} repeated</span>}
+                  {live.pitchHz && <span>{live.pitchHz} Hz</span>}
+                  {silentLeft != null && <span>Sending in {silentLeft}s…</span>}
                 </div>
               )}
               <div className="vtile__name">You</div>
@@ -242,19 +247,19 @@ function Live({ scenario, topic, coach: coachInitial, onEnd }: {
           </div>
           {lastAnswer && !mic.listening && (
             <p className="muted" style={{ padding: "0 4px" }}>
-              Last answer: {lastAnswer.words} words{lastAnswer.wpm ? ` · ${lastAnswer.wpm} words/min` : ""}{lastAnswer.fillers ? ` · ${lastAnswer.fillers} filler words` : ""}
+              Last answer: {lastAnswer.words} words{lastAnswer.wpm ? ` · ${lastAnswer.wpm} words/min` : ""}{lastAnswer.repetitions ? ` · ${lastAnswer.repetitions} repeated words` : ""}{lastAnswer.fillers ? ` · ${lastAnswer.fillers} filler words` : ""}
               {lastAnswer.tooShort ? " · try adding a detail" : lastAnswer.hasExample ? " · good example" : ""}
             </p>
           )}
           <form className="sim__controls" onSubmit={(e) => { e.preventDefault(); answer(input); }}>
-            <button type="button" className={`icon-btn ${mic.listening ? "icon-btn--rec" : ""}`} onClick={toggleMic} disabled={!mic.supported || waiting || !!calm} title="Speak">
+            <button type="button" className={`icon-btn ${mic.listening ? "icon-btn--rec" : ""}`} onClick={toggleMic} disabled={!mic.supported || waiting || !!calm} title={mic.listening ? "Send now (or stay silent 8 s)" : "Speak"}>
               {mic.listening ? <Square size={16} /> : <Mic size={18} />}
             </button>
-            <input className="input" placeholder={waiting ? "Waiting for the others…" : mic.busy ? "Transcribing…" : "Answer by voice, or type here"} value={input} onChange={(e) => setInput(e.target.value)} disabled={mic.listening || waiting || !!calm} />
+            <input className="input" placeholder={waiting ? "Waiting for the others…" : mic.busy ? "Transcribing…" : mic.listening ? `Speak… sent automatically after ${Math.round(mic.silenceMs / 1000)} s of silence` : "Answer by voice, or type here"} value={input} onChange={(e) => setInput(e.target.value)} disabled={mic.listening || waiting || !!calm} />
             <button type="submit" className="icon-btn icon-btn--on" disabled={!input.trim() || waiting || !!calm} aria-label="Send"><Send size={16} /></button>
-            <button type="button" className={`icon-btn ${coach ? "icon-btn--on" : ""}`} onClick={() => setCoach(!coach)} title="Calm coach (camera)">{coach ? <Camera size={18} /> : <CameraOff size={18} />}</button>
-            {coach && <button type="button" className="icon-btn" onClick={stress.recalibrate} title="Recalibrate"><RefreshCw size={16} /></button>}
-            <button type="button" className="icon-btn" onClick={() => onAlert({ score: 0, alert: true, threshold: 0, reasons: [], tip: "Breathe in slowly for four seconds, and out for six. You're doing well.", tracking: { face: true, pose: true } })} title="Breathing break"><Wind size={18} /></button>
+            <button type="button" className={`icon-btn ${camera ? "icon-btn--on" : ""}`} onClick={() => setCamera(!camera)} title="Posture coach (camera)">{camera ? <Camera size={18} /> : <CameraOff size={18} />}</button>
+            {camera && <button type="button" className="icon-btn" onClick={coach.recalibrate} title="Recalibrate"><RefreshCw size={16} /></button>}
+            <button type="button" className="icon-btn" onClick={() => onAlert({ posture: { score: null, reasons: [], positives: [] }, voice: { score: null, reasons: [], positives: [] }, alert: true, faceCovered: false, alertBelow: below, reasons: [], tip: "Breathe in slowly for four seconds, and out for six. You're doing well.", tracking: { face: true, pose: true, hands: true } })} title="Breathing break"><Wind size={18} /></button>
             <Button variant="danger" className="btn--sm" onClick={end}><PhoneOff size={16} /> End</Button>
           </form>
         </div>
@@ -263,7 +268,7 @@ function Live({ scenario, topic, coach: coachInitial, onEnd }: {
           <div className="chat__log" ref={logRef}>
             {transcript.map((t, i) => (
               <div key={i} className={`bubble ${t.role === "user" ? "bubble--me" : "bubble--them"}`} style={{ maxWidth: "92%" }}>
-                <div className="bubble__meta">{t.role === "user" ? `You · ${countWords(t.content)} words${t.stress != null ? ` · tension ${t.stress}` : ""}` : t.name}</div>{t.content}
+                <div className="bubble__meta">{t.role === "user" ? `You · ${countWords(t.content)} words${t.posture != null ? ` · posture ${t.posture}` : ""}${t.voice != null ? ` · voice ${t.voice}` : ""}` : t.name}</div>{t.content}
               </div>
             ))}
             {waiting && <p className="muted">…</p>}
@@ -307,36 +312,42 @@ function DemoBanner() {
 }
 
 /* ---------------- feedback ---------------- */
-type Review = { question: string; answer: string; comment: string; words: number; wpm: number | null; stress: number | null };
-type Metrics = { answers: number; totalWords: number; avgWords: number; avgWpm: number | null; fillers: number; topFillers: string[]; examples: number; questionsAsked: number };
+type Review = { question: string; answer: string; comment: string; words: number; wpm: number | null; posture: number | null; voice: number | null };
+type Metrics = { answers: number; totalWords: number; avgWords: number; avgWpm: number | null; fillers: number; topFillers: string[]; repetitions: number; examples: number; questionsAsked: number };
+type ResultData = { feedback: Feedback; composure: { posture: number | null; voice: number | null }; alerts?: number; note: string | null };
 
-function Result({ data, onAgain, onNew }: { data: { feedback: Feedback; avgStress: number | null; peakStress?: number | null; alerts?: number; note: string | null }; onAgain: () => void; onNew: () => void }) {
-  const { config } = useAuth();
+function Result({ data, onAgain, onNew }: { data: ResultData; onAgain: () => void; onNew: () => void }) {
   const f = data.feedback;
   const m = f.metrics;
   const rings: [string, number][] = [["Clarity", f.clarity], ["Structure", f.structure], ["Relevance", f.relevance]];
+  const c = data.composure;
   return (
     <>
       <div className="page-head"><div className="page-head__text"><p className="eyebrow">Session feedback</p><h1 className="page-title">Nice work showing up.</h1><p className="page-sub">{f.summary}</p></div></div>
       {data.note && <div className="card card--soft"><p className="muted">{data.note}</p></div>}
-      <div className="grid grid--4">
+      <div className="grid grid--3">
         {rings.map(([k, v]) => (
           <div key={k} className="card" style={{ alignItems: "center" }}>
             <div className="score-ring" style={{ ["--v" as string]: v * 10 }}><span>{v}</span></div>
             <p className="muted">{k} / 10</p>
           </div>
         ))}
+      </div>
+      <div className="grid grid--2">
         <div className="card" style={{ alignItems: "center" }}>
-          <p className="stat">{data.avgStress ?? "—"}</p>
-          <p className="muted" style={{ textAlign: "center" }}>Average tension{data.peakStress != null ? ` · peak ${data.peakStress}` : ""}{data.alerts ? ` · ${data.alerts} calm break${data.alerts > 1 ? "s" : ""}` : ""}
-            {data.avgStress != null && (data.avgStress < (config?.stressThreshold ?? 60) ? " · you stayed grounded" : " · it's okay, it gets easier")}</p>
+          <div className="score-ring" style={{ ["--v" as string]: c.posture ?? 0 }}><span>{c.posture ?? "—"}</span></div>
+          <p className="muted" style={{ textAlign: "center" }}>Posture / 100: shoulders relaxed, open hands, face visible</p>
+        </div>
+        <div className="card" style={{ alignItems: "center" }}>
+          <div className="score-ring" style={{ ["--v" as string]: c.voice ?? 0 }}><span>{c.voice ?? "—"}</span></div>
+          <p className="muted" style={{ textAlign: "center" }}>Voice / 100: calm pace, no repeated words, steady tone{data.alerts ? ` · ${data.alerts} calm break${data.alerts > 1 ? "s" : ""}` : ""}</p>
         </div>
       </div>
       {m && (
         <div className="grid grid--4">
           <div className="card"><p className="muted">Words spoken</p><p className="stat">{m.totalWords}</p><p className="muted">~{m.avgWords} per answer</p></div>
           <div className="card"><p className="muted">Speaking pace</p><p className="stat">{m.avgWpm ?? "—"}</p><p className="muted">words/min (calm: 120-150)</p></div>
-          <div className="card"><p className="muted">Filler words</p><p className="stat">{m.fillers}</p><p className="muted">{m.topFillers.length ? m.topFillers.join(", ") : "none detected"}</p></div>
+          <div className="card"><p className="muted">Repeated · filler words</p><p className="stat">{m.repetitions ?? 0} · {m.fillers}</p><p className="muted">{m.topFillers.length ? m.topFillers.join(", ") : "no fillers"}</p></div>
           <div className="card"><p className="muted">Examples · questions</p><p className="stat">{m.examples} · {m.questionsAsked}</p><p className="muted">concrete examples · questions asked back</p></div>
         </div>
       )}
@@ -351,7 +362,7 @@ function Result({ data, onAgain, onNew }: { data: { feedback: Feedback; avgStres
             <div key={i} className="review">
               {a.question && <p className="muted">Q: {a.question}</p>}
               <p>“{a.answer}”</p>
-              <p className="muted">{a.words} words{a.wpm ? ` · ${a.wpm} words/min` : ""}{a.stress != null ? ` · tension ${a.stress}` : ""}</p>
+              <p className="muted">{a.words} words{a.wpm ? ` · ${a.wpm} words/min` : ""}{a.posture != null ? ` · posture ${a.posture}` : ""}{a.voice != null ? ` · voice ${a.voice}` : ""}</p>
               <p>→ {a.comment}</p>
             </div>
           ))}
@@ -368,7 +379,7 @@ export default function Simulation() {
     | { phase: "setup" }
     | { phase: "live"; scenario: Scenario; topic?: string; coach: boolean; key: number }
     | { phase: "saving" }
-    | { phase: "result"; last: { scenario: Scenario; topic?: string; coach: boolean }; data: { feedback: Feedback; avgStress: number | null; peakStress?: number | null; alerts?: number; note: string | null } }
+    | { phase: "result"; last: { scenario: Scenario; topic?: string; coach: boolean }; data: ResultData }
   >({ phase: "setup" });
 
   if (state.phase === "setup") return <Setup onStart={(scenario, topic, coach) => setState({ phase: "live", scenario, topic, coach, key: Date.now() })} />;
@@ -381,7 +392,7 @@ export default function Simulation() {
     <Live key={state.key} scenario={scenario} topic={topic} coach={coach} onEnd={async (transcript, stress) => {
       setState({ phase: "saving" });
       try {
-        const r = await api<{ feedback: Feedback; avgStress: number | null; peakStress: number | null; alerts: number; note: string | null; progress: ProgressDelta }>("/simulation/end", { body: { scenario: scenario.id, topic, transcript, stress } });
+        const r = await api<ResultData & { progress: ProgressDelta }>("/simulation/end", { body: { scenario: scenario.id, topic, transcript, stress } });
         progress(r.progress);
         setState({ phase: "result", last: { scenario, topic, coach }, data: r });
       } catch (e) { toast((e as Error).message); setState({ phase: "setup" }); }

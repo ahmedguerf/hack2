@@ -5,10 +5,10 @@ import type { Persona, Scenario } from "./scenarios";
 
 /**
  * Meeting simulations. Each user turn carries what the browser measured: how long they spoke and the
- * tension score at that moment. Personas get an objective note about the last answer (length, pace,
- * fillers, example or not, tension) so they react to it, and feedback is grounded in the same metrics.
+ * posture and voice scores at that moment (0-100, higher = better). Personas get an objective note about the
+ * last answer (length, pace, fillers, repetitions, example or not, posture/voice) so they react to it.
  */
-export type SimTurn = { role: "user" | "assistant"; name?: string; content: string; durationMs?: number | null; stress?: number | null };
+export type SimTurn = { role: "user" | "assistant"; name?: string; content: string; durationMs?: number | null; posture?: number | null; voice?: number | null; repetitions?: number | null };
 
 /** Knowledge notes relevant to a scenario (used by the feedback). */
 const SCENARIO_NOTES: Record<string, string> = {
@@ -36,8 +36,8 @@ Rules:
     else msgs.push(t.name === persona.name ? { role: "assistant", content: t.content } : { role: "user", content: `[${t.name}]: ${t.content}` });
   }
   if (lastUser) {
-    const tense = lastUser.stress != null && lastUser.stress >= threshold;
-    msgs.push({ role: "system", content: `Note about the human's last answer (do not read it out): ${describeAnswer(lastUser)}${tense ? `, seemed tense (tension ${lastUser.stress}/100)` : ""}.` });
+    const tense = (lastUser.posture != null && lastUser.posture < threshold) || (lastUser.voice != null && lastUser.voice < threshold);
+    msgs.push({ role: "system", content: `Note about the human's last answer (do not read it out): ${describeAnswer(lastUser)}${tense ? `, seemed tense (posture ${lastUser.posture ?? "?"}/100, voice ${lastUser.voice ?? "?"}/100)` : ""}.` });
   }
   if (transcript.length === 0) msgs.push({ role: "user", content: "(The meeting starts. Open the conversation.)" });
   return msgs;
@@ -74,7 +74,8 @@ export function localPersonaLine(s: Scenario, transcript: SimTurn[], threshold =
   const alreadyProbed = prev?.role === "assistant" && !s.mockLines.some((l) => prev.content.endsWith(l));
   const seed = transcript.length;
   const said = quote(last.content);
-  const calm = last.stress != null && last.stress >= threshold ? "Take your time, there's no rush. " : m.wpm && m.wpm > 170 ? "No hurry, we have time. " : "";
+  const tense = (last.posture != null && last.posture < threshold) || (last.voice != null && last.voice < threshold);
+  const calm = tense ? "Take your time, there's no rush. " : m.wpm && m.wpm > 170 ? "No hurry, we have time. " : "";
 
   if ((m.tooShort || (s.id === "job_interview" && !m.hasExample && m.words < 25)) && !alreadyProbed && scripted < s.mockLines.length - 1) {
     const probes = PROBES[s.id] ?? PROBES.small_talk;
@@ -91,7 +92,7 @@ export function localPersonaLine(s: Scenario, transcript: SimTurn[], threshold =
 
 /* ---------------- feedback ---------------- */
 
-export interface AnswerReview { question: string; answer: string; comment: string; words: number; wpm: number | null; stress: number | null }
+export interface AnswerReview { question: string; answer: string; comment: string; words: number; wpm: number | null; posture: number | null; voice: number | null }
 
 /** Pair each user answer with the AI line before it. */
 function pairs(transcript: SimTurn[]) {
@@ -119,15 +120,16 @@ function comment(q: string, a: SimTurn): string {
   if (m.hasExample) bits.push("good concrete example");
   else bits.push("no concrete example yet: one would make it stronger");
   if (m.wpm && m.wpm > 170) bits.push(`fast pace (${m.wpm} words/min): pause between sentences`);
+  if (m.repetitions >= 2) bits.push(`${m.repetitions} repeated words: breathe, then say the word once`);
   if (m.fillers >= 2) bits.push(`${m.fillers} filler words (${[...new Set(m.fillerWords)].join(", ")}): replace them with a short pause`);
-  if (a.stress != null && a.stress >= 60) bits.push("you looked tense here, and you kept going: that's courage");
+  if ((a.posture != null && a.posture < 50) || (a.voice != null && a.voice < 50)) bits.push("you looked tense here, and you kept going: that's courage");
   return bits.join("; ").replace(/^./, (c) => c.toUpperCase()) + ".";
 }
 
 export function reviews(transcript: SimTurn[]): AnswerReview[] {
   return pairs(transcript).map(({ q, a }) => {
     const m = answerMetrics(a);
-    return { question: q, answer: a.content.length > 220 ? a.content.slice(0, 220) + "…" : a.content, comment: comment(q, a), words: m.words, wpm: m.wpm, stress: a.stress ?? null };
+    return { question: q, answer: a.content.length > 220 ? a.content.slice(0, 220) + "…" : a.content, comment: comment(q, a), words: m.words, wpm: m.wpm, posture: a.posture ?? null, voice: a.voice ?? null };
   });
 }
 
@@ -154,6 +156,7 @@ export function localFeedback(s: Scenario, transcript: SimTurn[]) {
   if (met.shortAnswers) suggestions.push(`${met.shortAnswers} answer${met.shortAnswers > 1 ? "s were" : " was"} under 8 words: add one detail each time.`);
   if (!met.examples && s.id !== "small_talk") suggestions.push(s.id === "job_interview" ? "Use STAR: situation, task, action, result." : "Support your points with one concrete example.");
   if (met.avgWpm && met.avgWpm > 170) suggestions.push(`You spoke fast (${met.avgWpm} words/min). Aim for 120-150: finish a sentence, breathe, continue.`);
+  if (met.repetitions >= 2) suggestions.push(`You repeated words ${met.repetitions} times. A short breath before each sentence helps.`);
   if (met.fillers >= 3) suggestions.push(`${met.fillers} filler words (${met.topFillers.join(", ")}). Replace them with a silent pause.`);
   if (s.id === "small_talk" && !met.questionsAsked) suggestions.push("Ask a question back, like 'And you?', to share the conversation.");
   if (!suggestions.length) suggestions.push("Next time, try a harder scenario or a new topic.");
@@ -169,12 +172,12 @@ export function localFeedback(s: Scenario, transcript: SimTurn[]) {
 
 export function feedbackPrompt(s: Scenario, transcript: SimTurn[], metrics: SessionMetrics, topic?: string): ChatMessage[] {
   const lines = transcript.map((t) => t.role === "user"
-    ? `User: ${t.content}\n   [measured: ${describeAnswer(t)}${t.stress != null ? `, tension ${t.stress}/100` : ""}]`
+    ? `User: ${t.content}\n   [measured: ${describeAnswer(t)}${t.posture != null ? `, posture ${t.posture}/100` : ""}${t.voice != null ? `, voice ${t.voice}/100` : ""}]`
     : `${t.name ?? "AI"}: ${t.content}`).join("\n");
   const notes = retrieve(SCENARIO_NOTES[s.id] ?? s.title, 2, 0.5).map((r) => `- ${r.doc.title}: ${r.doc.text}`).join("\n");
   return [
     { role: "system", content: `You evaluate communication practice on RECONNECT AI. Be specific, constructive and kind. Judge only the communication (clarity, structure, relevance), never personality, anxiety or health.
-Quote or paraphrase the user's actual answers. Use the measured data (words, pace, fillers, tension); do not invent numbers.
+Quote or paraphrase the user's actual answers. Use the measured data (words, pace, fillers, repetitions, posture and voice scores where 100 = composed); do not invent numbers.
 Useful techniques:\n${notes}
 Return ONLY JSON: {"clarity":0-10,"structure":0-10,"relevance":0-10,"summary":"2 sentences","strengths":["..",".."],"suggestions":["..",".."],"answers":[{"comment":"one sentence about each user answer, in order"}]}` },
     { role: "user", content: `Simulation: ${s.title}${topic ? ` (topic "${topic}")` : ""}. Goal: ${s.goal}\nSession metrics: ${JSON.stringify(metrics)}\n\nTranscript:\n${lines}` },

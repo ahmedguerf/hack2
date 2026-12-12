@@ -19,5 +19,5 @@ export const POST = route(async (req: Request) => {
   if (userMsgs.filter((m) => m.voice).length === 3 && userMsgs[userMsgs.length - 1]?.voice) events.push("chat_voice");
   const progress = events.length ? await recordEvents(me.id, events) : null;
 
-  return json({ reply, sources, progress: progress && { xpGained: progress.xpGained, completed: progress.completed, newBadges: progress.newBadges } });
+  return json({ reply, sources, progress: progress && { xpGained: progress.xpGained, completed: progress.completed, awaiting: progress.awaiting, newBadges: progress.newBadges } });
 });

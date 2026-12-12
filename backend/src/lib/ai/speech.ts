@@ -1,3 +1,4 @@
+import { HttpError } from "../core";
 import { env, isRealKey } from "../env";
 
 const GROQ = "https://api.groq.com/openai/v1";
@@ -15,7 +16,10 @@ export async function transcribe(audio: Blob, filename: string, language?: strin
   form.append("response_format", "json");
   if (language) form.append("language", language);
   const res = await fetch(`${GROQ}/audio/transcriptions`, { method: "POST", headers: { Authorization: `Bearer ${env.groqKey}` }, body: form });
-  if (!res.ok) { console.error("[stt]", res.status, await res.text()); return null; }
+  if (!res.ok) {
+    console.error("[stt]", res.status, (await res.text()).slice(0, 300));
+    throw new HttpError(502, "Transcription failed, try again"); // not an empty answer: the person did speak
+  }
   return ((await res.json()).text ?? "").trim();
 }
 

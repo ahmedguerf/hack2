@@ -40,6 +40,25 @@ create table if not exists challenge_completions (
   unique (user_id, challenge_id, date)
 );
 
+-- photo proof: a challenge is validated (and XP granted) when the patient sends a photo
+alter table challenge_completions add column if not exists status text not null default 'completed';
+alter table challenge_completions add column if not exists proof_id uuid;
+
+create table if not exists challenge_proofs (
+  id uuid primary key,
+  user_id uuid not null references users(id) on delete cascade,
+  challenge_id text not null,
+  completion_id uuid not null references challenge_completions(id) on delete cascade,
+  date date not null,
+  image text not null,              -- data URL (JPEG compressed in the browser, < 1 MB)
+  note text,
+  status text not null default 'submitted' check (status in ('submitted','rejected')),
+  review_note text,
+  reviewed_at timestamptz,
+  created_at timestamptz not null default now()
+);
+create index if not exists challenge_proofs_user_idx on challenge_proofs(user_id, created_at);
+
 create table if not exists user_badges (
   id uuid primary key,
   user_id uuid not null references users(id) on delete cascade,
@@ -71,6 +90,10 @@ create table if not exists stress_sessions (
   alerts int not null default 0,
   created_at timestamptz not null default now()
 );
+
+-- posture / voice coach (0-100, higher = better); avg_score = overall composure
+alter table stress_sessions add column if not exists avg_posture real;
+alter table stress_sessions add column if not exists avg_voice real;
 
 create table if not exists matches (
   id uuid primary key,
@@ -140,3 +163,4 @@ alter table messages enable row level security;
 alter table events enable row level security;
 alter table event_participants enable row level security;
 alter table outings enable row level security;
+alter table challenge_proofs enable row level security;

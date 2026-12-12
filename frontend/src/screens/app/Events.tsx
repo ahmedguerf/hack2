@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, CalendarDays, CalendarPlus, Globe, Lock, MapPin, Users, X } from "lucide-react";
+import { Locked } from "../../components/Locked";
 import { api } from "../../lib/api";
 import { useAuth } from "../../app/AuthContext";
 import { useToasts } from "../../app/Toasts";
@@ -19,16 +20,6 @@ export interface CommunityEvent {
 }
 
 const when = (iso: string) => new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-
-function Locked() {
-  return (
-    <div className="card card--soft" style={{ alignItems: "center", textAlign: "center", padding: 40 }}>
-      <Lock size={28} />
-      <h2 className="card__title">Community events open at Level 3</h2>
-      <p className="muted">Keep practising and connecting: you'll join and host group activities here. Meanwhile, <Link to="/app/outings">outings</Link> are open to you.</p>
-    </div>
-  );
-}
 
 export default function Events() {
   const { user } = useAuth();
@@ -51,7 +42,7 @@ export default function Events() {
         </div>
         {user.level >= 3 && <Button onClick={() => setParams({ new: "1" })}><CalendarPlus size={16} /> Host an event</Button>}
       </div>
-      {user.level < 3 ? <Locked /> : !events ? <p className="muted">Loading…</p> : events.length === 0 ? (
+      {user.level < 3 ? <Locked feature="events" /> : !events ? <p className="muted">Loading…</p> : events.length === 0 ? (
         <div className="card card--soft"><p className="muted">No upcoming events yet. Be the first to host one: a movie night, a walk, an online game…</p></div>
       ) : (
         <div className="grid grid--3">
@@ -135,7 +126,7 @@ export function EventDetail() {
   const load = () => api<{ event: CommunityEvent; messages: ChatMsg[] }>(`/events/${id}`).then(setData).catch((e) => setError(e.message));
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   const join = useMemo(() => ({ event: "event:join", payload: { eventId: id } }), [id]);
-  if ((user?.level ?? 1) < 3) return <Locked />;
+  if ((user?.level ?? 1) < 3) return <Locked feature="events" />;
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p className="muted">Loading…</p>;
   const e = data.event;

@@ -1,29 +1,16 @@
-import { useState } from "react";
 import { Link } from "react-router-dom";
-import { CheckCircle2, Clock } from "lucide-react";
-import { api } from "../../lib/api";
-import { challengeLink } from "../../lib/challenges";
-import { useToasts } from "../../app/Toasts";
+import { Camera, CheckCircle2, Clock, XCircle } from "lucide-react";
+import { challengeLink, DIFFICULTY_COLOR, DIFFICULTY_LABEL } from "../../lib/challenges";
 import { Pill } from "../../components/Pill";
-import { Button } from "../../components/Button";
+import { ProofImage, ProofUpload } from "../../components/ProofUpload";
 import { BadgeIcon } from "../../components/BadgeIcon";
-import type { Challenge, ProgressDelta } from "../../lib/types";
 import { useChallenges, useProgress } from "./useProgress";
 
-function ManualChallenge({ c }: { c: Challenge }) {
-  const [text, setText] = useState("");
-  const { progress, toast } = useToasts();
-  const done = async () => {
-    try { progress(await api<ProgressDelta>(`/challenges/${c.id}/complete`, { body: { note: text } })); }
-    catch (e) { toast((e as Error).message); }
-  };
-  return (
-    <div className="stack">
-      <textarea className="textarea" rows={2} placeholder="Today I…" value={text} onChange={(e) => setText(e.target.value)} />
-      <Button variant="soft" disabled={text.trim().length < 3} onClick={done}>Mark as done</Button>
-    </div>
-  );
-}
+const STATUS: Record<string, { label: string; tone: "soft" | "ink" | "mist" }> = {
+  completed: { label: "Validated", tone: "soft" },
+  awaiting_proof: { label: "Photo needed", tone: "mist" },
+  rejected: { label: "Proof rejected", tone: "mist" },
+};
 
 export default function Challenges() {
   const { data } = useChallenges();
@@ -34,22 +21,33 @@ export default function Challenges() {
         <div className="page-head__text">
           <p className="eyebrow">Daily missions · {data?.date}</p>
           <h1 className="page-title">Daily challenges</h1>
-          <p className="page-sub">New challenges every day, adapted to your level. They're optional — do the ones that feel right.</p>
+          <p className="page-sub">New challenges every day, matched to your level: easy at Level 1, medium at Level 2, harder at Level 3. They're optional — do the ones that feel right. When you've done one, send a photo as proof to validate it and earn the XP.</p>
         </div>
       </div>
       <div className="grid grid--2">
         {data?.challenges.map((c) => {
           const link = challengeLink(c);
+          const status = c.status ?? (c.completed ? "completed" : "todo");
+          const st = STATUS[status];
           return (
-            <div key={c.id} className="card" style={c.completed ? { background: "#eefaf3" } : undefined}>
+            <div key={c.id} className="card" style={status === "completed" ? { background: "#eefaf3" } : status === "awaiting_proof" ? { background: "#fff8ec" } : undefined}>
               <div className="row row--between">
-                <Pill tone="mist">{c.category}</Pill>
-                <Pill tone={c.completed ? "soft" : "ink"}>{c.completed ? "Completed" : `+${c.xp} XP`}</Pill>
+                <span className="row" style={{ gap: 6 }}>
+                  {c.difficulty && <span className="difficulty" style={{ color: DIFFICULTY_COLOR[c.difficulty], borderColor: DIFFICULTY_COLOR[c.difficulty] }}>{DIFFICULTY_LABEL[c.difficulty]}</span>}
+                  <Pill tone="mist">{c.category}</Pill>
+                </span>
+                <Pill tone={st?.tone ?? "ink"}>{st ? `${st.label}${status === "completed" ? ` · +${c.xp} XP` : ""}` : `+${c.xp} XP`}</Pill>
               </div>
-              <h2 className="card__title">{c.completed ? <CheckCircle2 color="#1f7a52" /> : <Clock size={20} />}{c.title}</h2>
+              <h2 className="card__title">
+                {status === "completed" ? <CheckCircle2 color="#1f7a52" /> : status === "awaiting_proof" ? <Camera size={20} color="#b7791f" /> : status === "rejected" ? <XCircle size={20} color="#b42318" /> : <Clock size={20} />}{c.title}
+              </h2>
               <p className="muted">{c.description}</p>
-              {!c.completed && (c.manual ? <ManualChallenge c={c} /> : link && <Link className="btn btn--primary" to={link}>Start</Link>)}
-              {!c.completed && !c.manual && <p className="muted" style={{ fontSize: 12 }}>Completes automatically when you do it.</p>}
+              {status === "completed" && c.proofId && <ProofImage id={c.proofId} />}
+              {status === "awaiting_proof" && <p className="muted" style={{ fontSize: 13 }}>Done! Send a photo that shows it (a screenshot, a place, a ticket…) to validate it.</p>}
+              {status === "rejected" && <p className="muted" style={{ fontSize: 13 }}>Your therapist didn't validate this proof. You can try again tomorrow.</p>}
+              {status === "todo" && !c.manual && link && <Link className="btn btn--primary" to={link}>Start</Link>}
+              {status === "todo" && !c.manual && <p className="muted" style={{ fontSize: 12 }}>When you've done it in the app, add a photo to validate it.</p>}
+              {(status === "awaiting_proof" || (status === "todo" && (c.manual || !c.event))) && <ProofUpload c={c} />}
             </div>
           );
         })}

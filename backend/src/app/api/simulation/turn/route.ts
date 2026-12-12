@@ -16,8 +16,8 @@ export const POST = route(async (req: Request) => {
   const s = getScenario(id);
   if (!s) throw new HttpError(404, "Unknown scenario");
   const persona = nextSpeaker(s, transcript);
-  const text = await complete(personaMessages(s, persona, transcript, topic, env.stressThreshold), {
-    mock: () => localPersonaLine(s, transcript, env.stressThreshold),
+  const text = await complete(personaMessages(s, persona, transcript, topic, Math.min(env.postureAlert, env.voiceAlert) + 10), {
+    mock: () => localPersonaLine(s, transcript, Math.min(env.postureAlert, env.voiceAlert) + 10),
     maxTokens: 100, temperature: 0.7,
   });
   const last = transcript.at(-1);

@@ -6,7 +6,7 @@
 export interface AnswerTurn { content: string; durationMs?: number | null }
 
 export interface AnswerMetrics {
-  words: number; wpm: number | null; fillers: number; fillerWords: string[]; hedges: number;
+  words: number; wpm: number | null; fillers: number; fillerWords: string[]; hedges: number; repetitions: number;
   hasExample: boolean; asksQuestion: boolean; tooShort: boolean;
 }
 
@@ -17,6 +17,17 @@ const QUESTION = /\?|^(what|how|why|do you|did you|have you|are you|would you|co
 
 export const countWords = (s: string) => (s.match(/[\p{L}\p{N}']+/gu) ?? []).length;
 
+/** Stammer-like repetitions: the same word (or two-word group) said twice in a row: "I I", "the the", "I think I think". */
+export function countRepetitions(s: string): number {
+  const w = (s.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []).filter((x) => !/^(um+|uh+|erm*|hmm+)$/.test(x));
+  let n = 0;
+  for (let i = 1; i < w.length; i++) {
+    if (w[i] === w[i - 1] && !/^(very|so|no|bye|ha|really)$/.test(w[i])) n++;
+    else if (i >= 3 && w[i] === w[i - 2] && w[i - 1] === w[i - 3] && w[i] !== w[i - 1]) n++;
+  }
+  return n;
+}
+
 export function answerMetrics(t: AnswerTurn): AnswerMetrics {
   const words = countWords(t.content);
   const fillerWords = (t.content.match(FILLERS) ?? []).map((w) => w.toLowerCase().replace(/,$/, ""));
@@ -26,6 +37,7 @@ export function answerMetrics(t: AnswerTurn): AnswerMetrics {
     wpm: minutes ? Math.round(words / minutes) : null,
     fillers: fillerWords.length, fillerWords,
     hedges: (t.content.match(HEDGES) ?? []).length,
+    repetitions: countRepetitions(t.content),
     hasExample: EXAMPLE.test(t.content),
     asksQuestion: QUESTION.test(t.content.trim()),
     tooShort: words < 8,
@@ -34,7 +46,7 @@ export function answerMetrics(t: AnswerTurn): AnswerMetrics {
 
 export interface SessionMetrics {
   answers: number; totalWords: number; avgWords: number; avgWpm: number | null; maxWpm: number | null;
-  fillers: number; fillerRate: number; topFillers: string[]; hedges: number; examples: number; questionsAsked: number; shortAnswers: number;
+  fillers: number; fillerRate: number; topFillers: string[]; hedges: number; repetitions: number; examples: number; questionsAsked: number; shortAnswers: number;
 }
 
 export function sessionMetrics(turns: AnswerTurn[]): SessionMetrics {
@@ -50,6 +62,7 @@ export function sessionMetrics(turns: AnswerTurn[]): SessionMetrics {
     maxWpm: paced.length ? Math.max(...paced) : null,
     fillers: all.length, fillerRate: totalWords ? Math.round((all.length / totalWords) * 1000) / 1000 : 0, topFillers: freq.slice(0, 3),
     hedges: m.reduce((a, x) => a + x.hedges, 0),
+    repetitions: m.reduce((a, x) => a + x.repetitions, 0),
     examples: m.filter((x) => x.hasExample).length,
     questionsAsked: m.filter((x) => x.asksQuestion).length,
     shortAnswers: m.filter((x) => x.tooShort).length,
@@ -62,6 +75,7 @@ export function describeAnswer(t: AnswerTurn): string {
   const notes = [`${m.words} words`];
   if (m.wpm) notes.push(`${m.wpm} words/min${m.wpm > 170 ? " (rushed)" : m.wpm < 90 ? " (slow, hesitant)" : ""}`);
   if (m.fillers) notes.push(`${m.fillers} filler word(s)`);
+  if (m.repetitions) notes.push(`${m.repetitions} repeated word(s)`);
   if (m.tooShort) notes.push("very short, no detail");
   if (!m.tooShort && !m.hasExample) notes.push("no concrete example");
   if (m.hasExample) notes.push("gave an example");

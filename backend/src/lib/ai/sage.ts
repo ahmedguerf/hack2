@@ -28,13 +28,13 @@ export async function buildContext(me: User, history: Msg[]): Promise<SageContex
   const memory = sessions.filter((s) => s.kind === "chat" && (s.feedback as Partial<ChatSummary> | null)?.summary)
     .slice(0, 3).map((s) => s.feedback as unknown as ChatSummary);
   const lastSim = sessions.find((s) => s.kind === "meeting");
-  const simFb = lastSim?.feedback as { summary?: string; suggestions?: string[] } | null;
+  const simFb = lastSim?.feedback as { summary?: string; suggestions?: string[]; composure?: { posture: number | null; voice: number | null } } | null;
 
   const lines = [
     SAGE_PROMPT,
     "",
     "## About the user",
-    `Name: ${me.display_name}. Platform level: ${me.level} (1 = private AI practice, 2 = 1:1 connections, 3 = community). Interests: ${me.interests.join(", ") || "not set"}. Streak: ${me.streak} day(s).`,
+    `Name: ${me.display_name}. Platform level: ${me.level} (1 = private AI practice only; 2 = also community rooms, 1:1 connections and real-world outings; 3 = also community group events). Only suggest features open at their level. Interests: ${me.interests.join(", ") || "not set"}. Streak: ${me.streak} day(s).`,
     `Reply in ${LANG[me.language] ?? "the user's language"} unless the user writes in another language.`,
   ];
   if (memory.length) {
@@ -44,7 +44,7 @@ export async function buildContext(me: User, history: Msg[]): Promise<SageContex
   if (lastSim && simFb?.summary) {
     lines.push("", "## Last practice simulation", `${lastSim.scenario.replace("_", " ")} on ${lastSim.created_at.slice(0, 10)}: ${simFb.summary}` +
       (simFb.suggestions?.length ? ` Suggested to work on: ${simFb.suggestions.join("; ")}.` : "") +
-      (lastSim.avg_stress != null ? ` Average tension: ${lastSim.avg_stress}/100.` : ""));
+      (simFb?.composure?.posture != null || simFb?.composure?.voice != null ? ` Composure (0-100, higher = better): posture ${simFb?.composure?.posture ?? "—"}, voice ${simFb?.composure?.voice ?? "—"}.` : ""));
   }
   if (notes.length) {
     lines.push("", "## Reference notes (use them when relevant; paraphrase naturally, never list them or mention 'notes')");

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Check, Lock, MessageCircle, UserPlus, X } from "lucide-react";
+import { Locked } from "../../components/Locked";
+import { canUse } from "../../lib/access";
 import { api } from "../../lib/api";
 import { useAuth } from "../../app/AuthContext";
 import { useToasts } from "../../app/Toasts";
@@ -16,7 +18,7 @@ export default function Match() {
   const { toast, progress } = useToasts();
   const [sugg, setSugg] = useState<Suggestion[]>([]);
   const [matches, setMatches] = useState<MatchRow[]>([]);
-  const locked = (user?.level ?? 1) < 2;
+  const locked = !canUse(user?.level, "connect");
 
   const load = () => {
     if (locked) return;
@@ -25,16 +27,7 @@ export default function Match() {
   };
   useEffect(load, [locked, user?.level]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (locked) {
-    return (
-      <div className="card" style={{ alignItems: "center", textAlign: "center", padding: 48 }}>
-        <span className="tile tile--ink"><Lock size={20} /></span>
-        <h1 className="page-title">Connect opens at Level 2</h1>
-        <p className="page-sub" style={{ maxWidth: 520 }}>Matching connects you with people at the <b>same level</b> who share your interests. Keep practising with Sage and the simulations — once you reach 300 XP you can move to Level 2 whenever you feel ready.</p>
-        <Link className="btn btn--primary" to="/app/challenges">See today's challenges</Link>
-      </div>
-    );
-  }
+  if (locked) return <Locked feature="connect" />;
 
   const request = async (id: string) => {
     try { const r = await api<{ progress: ProgressDelta }>("/match/request", { body: { userId: id } }); progress(r.progress); toast("Request sent. They'll see it next time they connect."); load(); }
@@ -55,7 +48,7 @@ export default function Match() {
         <div className="page-head__text">
           <p className="eyebrow">Level {user?.level} · Human connection</p>
           <h1 className="page-title">Connect</h1>
-          <p className="page-sub">Suggestions are people at your level, matched on shared interests, language, availability and how you like to communicate — never on health information.</p>
+          <p className="page-sub">Suggestions are people at Level 2 and 3, matched on shared interests, language, availability and how you like to communicate — never on health information.</p>
         </div>
       </div>
 
@@ -65,7 +58,7 @@ export default function Match() {
           {incoming.map((m) => (
             <div key={m.id} className="row">
               <span className="avatar">{m.other.display_name[0]}</span>
-              <div style={{ flex: 1 }}><b>{m.other.display_name}</b><p className="muted">{m.shared.length ? `Shared: ${m.shared.join(", ")}` : "Same level as you"}</p></div>
+              <div style={{ flex: 1 }}><b>{m.other.display_name}</b><p className="muted">{m.shared.length ? `Shared: ${m.shared.join(", ")}` : "On the Connect path too"}</p></div>
               <Button className="btn--sm" onClick={() => respond(m.id, true)}><Check size={14} /> Accept</Button>
               <Button variant="ghost" className="btn--sm" onClick={() => respond(m.id, false)}><X size={14} /> Not now</Button>
             </div>
@@ -82,7 +75,7 @@ export default function Match() {
                 <div className="row"><span className="avatar">{m.other.display_name[0]}</span><b>{m.other.display_name}</b></div>
                 {m.canChat
                   ? <Link className="btn btn--primary btn--sm" to={`/app/match/${m.id}`}><MessageCircle size={14} /> Open chat</Link>
-                  : <p className="muted"><Lock size={12} /> Chat pauses while you're at different levels.</p>}
+                  : <p className="muted"><Lock size={12} /> Chat pauses while one of you is back at Level 1.</p>}
               </div>
             ))}
           </div>
@@ -91,7 +84,7 @@ export default function Match() {
 
       <div className="card">
         <h2 className="card__title">Suggested for you</h2>
-        {sugg.length === 0 && <p className="muted">No one new at your level yet. Check back soon — new people join every day.</p>}
+        {sugg.length === 0 && <p className="muted">No one new yet. Check back soon — new people join every day.</p>}
         <div className="grid grid--3">
           {sugg.map((s) => (
             <div key={s.user.id} className="card card--flat">

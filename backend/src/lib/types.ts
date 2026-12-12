@@ -33,7 +33,22 @@ export interface User {
 }
 export type PublicUser = Omit<User, "password_hash" | "email" | "onboarding" | "doctor_id" | "city" | "country">;
 
-export interface ChallengeCompletion { id: string; user_id: string; challenge_id: string; date: string; xp: number; created_at: string }
+/**
+ * A challenge done today. Every challenge needs a photo proof: when the app detects it (or the patient does a
+ * manual one) it is "awaiting_proof"; the photo validates it ("completed", XP granted); the doctor may reject it.
+ */
+export type CompletionStatus = "awaiting_proof" | "completed" | "rejected";
+export interface ChallengeCompletion { id: string; user_id: string; challenge_id: string; date: string; xp: number; created_at: string; status?: CompletionStatus; proof_id?: string | null }
+export const isValidated = (c: ChallengeCompletion) => (c.status ?? "completed") === "completed";
+
+export interface ChallengeProof {
+  id: string; user_id: string; challenge_id: string; completion_id: string; date: string;
+  image: string;                  // data URL (JPEG, compressed in the browser)
+  note: string | null;
+  status: "submitted" | "rejected";
+  review_note: string | null; reviewed_at: string | null;
+  created_at: string;
+}
 export interface UserBadge { id: string; user_id: string; badge_id: string; created_at: string }
 
 export interface PracticeSession {
@@ -51,8 +66,9 @@ export interface StressSession {
   practice_session_id: string | null;
   scenario: string;
   baseline: Record<string, unknown>;
-  timeline: { t: number; score: number }[];
-  avg_score: number; peak_score: number; alerts: number;
+  timeline: { t: number; posture: number | null; voice: number | null }[];
+  avg_score: number; peak_score: number; alerts: number;   // overall composure (avg, lowest), 0-100, higher = better
+  avg_posture?: number | null; avg_voice?: number | null;  // null on sessions recorded before the posture/voice coach
   created_at: string;
 }
 
@@ -101,7 +117,13 @@ export interface Repo {
   listPatientsOfDoctor(doctorId: string): Promise<User[]>;
 
   addCompletion(c: ChallengeCompletion): Promise<void>;
-  listCompletions(userId: string): Promise<ChallengeCompletion[]>;
+  listCompletions(userId: string): Promise<ChallengeCompletion[]>;  // all statuses: use isValidated() for done ones
+  updateCompletion(id: string, patch: Partial<ChallengeCompletion>): Promise<void>;
+
+  addProof(p: ChallengeProof): Promise<void>;
+  getProof(id: string): Promise<ChallengeProof | null>;
+  listProofs(userId: string, limit: number): Promise<ChallengeProof[]>;   // newest first
+  updateProof(id: string, patch: Partial<ChallengeProof>): Promise<void>;
 
   addBadge(b: UserBadge): Promise<void>;
   listBadges(userId: string): Promise<UserBadge[]>;

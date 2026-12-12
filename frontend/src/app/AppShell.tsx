@@ -8,9 +8,9 @@ const LINKS = [
   { to: "/app/sage", label: "Talk with Sage", icon: Bot },
   { to: "/app/simulate", label: "Meeting simulation", icon: Video },
   { to: "/app/challenges", label: "Daily challenges", icon: ListChecks },
-  { to: "/app/community", label: "Community", icon: MessagesSquare },
+  { to: "/app/community", label: "Community", icon: MessagesSquare, minLevel: 2 },
   { to: "/app/match", label: "Connect", icon: Users, minLevel: 2 },
-  { to: "/app/outings", label: "Outings", icon: MapPin },
+  { to: "/app/outings", label: "Outings", icon: MapPin, minLevel: 2 },
   { to: "/app/events", label: "Community events", icon: CalendarDays, minLevel: 3 },
   { to: "/app/progress", label: "Progress & badges", icon: Award },
 ];

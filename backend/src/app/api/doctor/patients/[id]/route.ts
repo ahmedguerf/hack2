@@ -1,8 +1,10 @@
 import bcrypt from "bcryptjs";
+import { isValidated } from "@/lib/types";
 import { db } from "@/lib/db";
 import { patientForDoctor, requireDoctor, requirePatientOf } from "@/lib/auth";
 import { body, HttpError, json, now, route } from "@/lib/http";
-import { userUnlockedLevel } from "@/lib/gamification";
+import { CHALLENGES, userUnlockedLevel } from "@/lib/gamification";
+import { composureTrend } from "@/lib/composure";
 import type { Clinical, Level, User } from "@/lib/types";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -12,14 +14,15 @@ export const GET = route(async (req: Request, { params }: Ctx) => {
   const doctor = await requireDoctor(req);
   const p = await requirePatientOf(doctor, (await params).id);
   const [sessions, stress, badges, completions] = await Promise.all([
-    db.listPracticeSessions(p.id), db.listStressSessions(p.id), db.listBadges(p.id), db.listCompletions(p.id),
+    db.listPracticeSessions(p.id), db.listStressSessions(p.id), db.listBadges(p.id), db.listCompletions(p.id).then((cs) => cs.filter(isValidated)),
   ]);
   return json({
     patient: patientForDoctor(p),
     unlockedLevel: userUnlockedLevel(p),
     stats: { challengesCompleted: completions.length, badges: badges.length, simulations: sessions.filter((s) => s.kind === "meeting").length },
     recentSessions: sessions.slice(0, 10).map(({ transcript: _t, ...s }) => s),
-    stressTrend: stress.slice(0, 15).reverse().map((s) => ({ date: s.created_at, avg: s.avg_score, peak: s.peak_score, scenario: s.scenario, alerts: s.alerts })),
+    composureTrend: composureTrend(stress),
+    proofs: (await db.listProofs(p.id, 20)).map(({ image: _i, ...x }) => ({ ...x, challenge_title: CHALLENGES.find((c) => c.id === x.challenge_id)?.title ?? x.challenge_id })),
   });
 });
 

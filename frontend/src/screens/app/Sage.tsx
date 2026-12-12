@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BookOpen, History, Mic, Save, Send, Sparkles, Square, Volume2, VolumeX, X } from "lucide-react";
 import { api } from "../../lib/api";
-import { useListener, useSpeaker } from "../../lib/voice";
+import { recordingProblemMessage, useListener, useSpeaker, type Recording } from "../../lib/voice";
 import { useAuth } from "../../app/AuthContext";
 import { useToasts } from "../../app/Toasts";
 import { Button } from "../../components/Button";
@@ -22,7 +22,8 @@ export default function Sage() {
   const [thinking, setThinking] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const { say, speaking, stop: stopSpeaking } = useSpeaker();
-  const mic = useListener(user?.language === "fr" ? "fr-FR" : "en-US");
+  const autoSend = useRef<(r: Recording) => void>(() => undefined);
+  const mic = useListener(user?.language === "fr" ? "fr-FR" : "en-US", { onAutoStop: (r) => autoSend.current(r) });
   const log = useRef<HTMLDivElement>(null);
   const [saving, setSaving] = useState(false);
   const [savedCard, setSavedCard] = useState<Saved | null>(null);
@@ -49,10 +50,15 @@ export default function Sage() {
     } finally { setThinking(false); }
   };
 
+  autoSend.current = (rec) => {
+    if (rec.text) { send(rec.text, true); return; }
+    const msg = recordingProblemMessage(rec);
+    if (msg) toast(msg);
+  };
+
   const toggleMic = async () => {
     if (mic.listening) {
-      const text = await mic.stop();
-      if (text) send(text, true); else toast("I didn't catch that — try again or type your message.");
+      autoSend.current(await mic.stop());
     } else {
       stopSpeaking();
       try { await mic.start(); } catch (e) { toast((e as Error).message); }
@@ -143,7 +149,7 @@ export default function Sage() {
               title={mic.supported ? (mic.listening ? "Stop and send" : "Speak") : "Voice input isn't supported in this browser"}>
               {mic.listening ? <Square size={16} /> : <Mic size={18} />}
             </button>
-            <input className="input" placeholder={mic.listening ? "Listening… click the square to send" : "Type a message…"} value={input} onChange={(e) => setInput(e.target.value)} disabled={mic.listening} />
+            <input className="input" placeholder={mic.listening ? `Listening… sent automatically after ${Math.round(mic.silenceMs / 1000)} s of silence${mic.silentFor != null && mic.silentFor > 2000 ? ` (${Math.max(0, Math.ceil((mic.silenceMs - mic.silentFor) / 1000))} s)` : ""}` : "Type a message…"} value={input} onChange={(e) => setInput(e.target.value)} disabled={mic.listening} />
             {speaking && <button type="button" className="icon-btn" onClick={stopSpeaking} title="Stop voice"><VolumeX size={18} /></button>}
             <button type="submit" className="icon-btn icon-btn--on" disabled={!input.trim() || thinking} aria-label="Send"><Send size={18} /></button>
           </form>

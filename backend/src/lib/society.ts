@@ -9,7 +9,7 @@ import type { Level, User } from "./types";
  *  - Live events near them (Ticketmaster Discovery, free key) by interest,
  *  - Activity ideas (always available) with a search link, so nothing is invented.
  * Each suggestion comes with a "social step" adapted to the level (graded exposure):
- *   L1 go alone (low pressure) -> L2 go with a match -> L3 propose it to the community as a group event.
+ *   Opens at Level 2: go alone or with a match -> L3 propose it to the community as a group event.
  * The AI only ranks the given items and writes the "why" + step; it never invents listings.
  */
 

@@ -1,4 +1,5 @@
 import { complete, parseJson, type ChatMessage } from "./llm";
+import { composureSessions } from "../composure";
 import { SCENARIOS } from "./scenarios";
 import { today } from "../core";
 import type { ChallengeCompletion, PracticeSession, StressSession, User } from "../types";
@@ -33,12 +34,12 @@ function activitySummary(u: User, a: Activity) {
     sessions: a.sessions.slice(0, 10).map((s) => {
       const f = (s.feedback ?? {}) as Record<string, unknown>;
       return {
-        kind: s.kind, scenario: s.scenario, date: s.created_at.slice(0, 10), avg_stress: s.avg_stress,
+        kind: s.kind, scenario: s.scenario, date: s.created_at.slice(0, 10), composure: (s.feedback as { composure?: unknown } | null)?.composure,
         scores: s.kind === "meeting" ? { clarity: f.clarity, structure: f.structure, relevance: f.relevance } : undefined,
         suggestions: Array.isArray(f.suggestions) ? (f.suggestions as string[]).slice(0, 2) : undefined,
       };
     }),
-    stress: a.stress.slice(0, 10).map((s) => ({ scenario: s.scenario, avg: Math.round(s.avg_score), peak: Math.round(s.peak_score), alerts: s.alerts })),
+    composure_0_100_higher_is_better: composureSessions(a.stress).slice(0, 10).map((s) => ({ scenario: s.scenario, posture: s.avg_posture, voice: s.avg_voice, calm_breaks: s.alerts })),
     challenges_completed: a.completions?.length,
   };
 }
@@ -59,12 +60,14 @@ function mockPlan(u: User, a: Activity): PracticePlan {
   const pick = [...available].sort((x, y) => count(x.id) - count(y.id))[0];
   const interest = u.interests[0];
   const topic = pick.topics?.find((t) => interest && t.toLowerCase().includes(interest.toLowerCase())) ?? pick.topics?.[0] ?? null;
-  const recentStress = a.stress[0]?.avg_score;
+  const recent = composureSessions(a.stress)[0];
   return {
     scenario: pick.id, topic, title: pick.title,
     reason: count(pick.id) === 0 ? "You haven't tried this one yet. New situations build confidence." : "This is the situation you've practised least.",
-    tip: recentStress !== undefined && recentStress >= 50
-      ? "Last time looked tense. Take three slow breaths and drop your shoulders before you start."
+    tip: recent && ((recent.avg_posture ?? 100) < 50 || (recent.avg_voice ?? 100) < 50)
+      ? (recent.avg_voice ?? 100) < (recent.avg_posture ?? 100)
+        ? "Last time your voice was tense. Breathe out slowly and speak a little slower."
+        : "Last time your posture was tense. Drop your shoulders and keep your hands open."
       : pick.goal,
   };
 }
@@ -100,9 +103,11 @@ function mockInsights(u: User, a: Activity, audience: "patient" | "doctor"): Ins
   const highlights: string[] = [];
   if (a.sessions.length) highlights.push(`${a.sessions.length} practice session${a.sessions.length > 1 ? "s" : ""} (${meetings.length} simulation${meetings.length === 1 ? "" : "s"}).`);
   if (u.streak > 1) highlights.push(`${u.streak}-day streak.`);
-  if (a.stress.length >= 2) {
-    const [last, first] = [a.stress[0].avg_score, a.stress[a.stress.length - 1].avg_score];
-    highlights.push(last < first ? `Average stress went down from ${Math.round(first)} to ${Math.round(last)}.` : `Average stress in the last simulation: ${Math.round(last)}.`);
+  const comp = composureSessions(a.stress);
+  if (comp.length) {
+    const last = comp[0];
+    highlights.push(`Last simulation: posture ${last.avg_posture ?? "—"}/100, voice ${last.avg_voice ?? "—"}/100.`);
+    if (comp.length >= 2 && comp[0].avg_score > comp[comp.length - 1].avg_score) highlights.push(`Composure improved from ${Math.round(comp[comp.length - 1].avg_score)} to ${Math.round(comp[0].avg_score)}.`);
   }
   if (a.completions?.length) highlights.push(`${a.completions.length} challenge${a.completions.length > 1 ? "s" : ""} completed.`);
   return {
@@ -115,7 +120,7 @@ function mockInsights(u: User, a: Activity, audience: "patient" | "doctor"): Ins
 }
 
 export async function insights(u: User, a: Activity, audience: "patient" | "doctor"): Promise<Insights> {
-  return cached(`ins:${audience}:${u.id}:${today()}:${a.sessions.length}:${a.stress.length}:${a.completions?.length ?? 0}`, async () => {
+  return cached(`ins:${audience}:${u.id}:${today()}:${a.sessions.length}:${composureSessions(a.stress).length}:${a.completions?.length ?? 0}`, async () => {
     const fallback = mockInsights(u, a, audience);
     const voice = audience === "patient"
       ? "Write to the user directly (\"you\"), encouraging and specific."

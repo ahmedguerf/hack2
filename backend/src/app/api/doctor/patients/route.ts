@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import { composureStats } from "@/lib/composure";
 import { db } from "@/lib/db";
 import { patientForDoctor, requireDoctor } from "@/lib/auth";
 import { body, HttpError, json, now, route, uid } from "@/lib/http";
@@ -14,7 +15,7 @@ export const GET = route(async (req: Request) => {
       ...patientForDoctor(p),
       stats: {
         simulations: sessions.filter((s) => s.kind === "meeting").length,
-        avgStress: stress.length ? Math.round(stress.reduce((a, s) => a + s.avg_score, 0) / stress.length) : null,
+        ...composureStats(stress),
       },
     };
   }));

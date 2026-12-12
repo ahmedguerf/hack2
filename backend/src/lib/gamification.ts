@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { now, today, uid } from "./core";
-import type { Level, User } from "./types";
+import { isValidated, type ChallengeProof, type Level, type User } from "./types";
+import { HttpError } from "./core";
 
 export const LEVELS = [
   { level: 1 as Level, name: "Practice", minXp: 0, description: "Private practice with AI" },
@@ -22,41 +23,59 @@ export function userUnlockedLevel(u: Pick<User, "xp" | "assigned_level">): Level
  * A challenge with `event` completes automatically the first time that event happens on a day it is offered.
  * A challenge with event null is completed manually by the user (e.g. reflections).
  */
+export type Difficulty = "easy" | "medium" | "hard";
+export const DIFFICULTY: Record<Level, Difficulty> = { 1: "easy", 2: "medium", 3: "hard" };
+
+/**
+ * Each challenge belongs to ONE level (`minLevel`, kept for compatibility) and so to one difficulty:
+ * Level 1 = easy (private practice), Level 2 = medium (first contacts, outings), Level 3 = hard (groups, events,
+ * demanding simulations). The daily draw only uses the patient's current level.
+ */
 export interface Challenge {
-  id: string; title: string; description: string; xp: number; minLevel: Level;
+  id: string; title: string; description: string; xp: number; minLevel: Level; difficulty: Difficulty;
   event: string | null; category: "practice" | "calm" | "connect" | "community" | "reflect" | "outing";
 }
 
-export const CHALLENGES: Challenge[] = [
-  { id: "warmup_chat", title: "Warm-up with Sage", description: "Exchange 3 messages with Sage, your AI guide.", xp: 30, minLevel: 1, event: "chat_session", category: "practice" },
-  { id: "voice_chat", title: "Use your voice", description: "Send 3 voice replies to Sage instead of typing.", xp: 40, minLevel: 1, event: "chat_voice", category: "practice" },
-  { id: "interview_sim", title: "Interview rehearsal", description: "Complete a job interview simulation.", xp: 60, minLevel: 1, event: "meeting_session:job_interview", category: "practice" },
-  { id: "presentation_sim", title: "One-minute pitch", description: "Present a topic you like in the presentation simulation.", xp: 60, minLevel: 1, event: "meeting_session:presentation", category: "practice" },
-  { id: "debate_sim", title: "Share an opinion", description: "Defend a point of view in a friendly debate simulation.", xp: 50, minLevel: 1, event: "meeting_session:debate", category: "practice" },
-  { id: "smalltalk_sim", title: "Small talk", description: "Chat with someone new at a virtual meetup simulation.", xp: 40, minLevel: 1, event: "meeting_session:small_talk", category: "practice" },
-  { id: "calm_session", title: "Stay grounded", description: "Finish a simulation with an average stress score under your threshold.", xp: 50, minLevel: 1, event: "calm_session", category: "calm" },
-  { id: "reflection", title: "Small win", description: "Write down one thing you did well today.", xp: 20, minLevel: 1, event: null, category: "reflect" },
-  { id: "community_hello", title: "Say hello", description: "Post a message in a community room at your level.", xp: 40, minLevel: 1, event: "community_message", category: "community" },
-  { id: "match_request", title: "Reach out", description: "Send or accept a match request.", xp: 40, minLevel: 2, event: "match_request", category: "connect" },
-  { id: "match_message", title: "First words", description: "Send a message to one of your matches.", xp: 60, minLevel: 2, event: "dm_message", category: "connect" },
-  { id: "group_sim", title: "Group discussion", description: "Take part in a group discussion simulation.", xp: 70, minLevel: 2, event: "meeting_session:group_discussion", category: "practice" },
-  { id: "event_join", title: "Weekly event", description: "Join this week's community event room and say something.", xp: 80, minLevel: 3, event: "community_event_message", category: "community" },
+type Def = Omit<Challenge, "minLevel" | "difficulty">;
+const tier = (level: Level, defs: Def[]): Challenge[] => defs.map((d) => ({ ...d, minLevel: level, difficulty: DIFFICULTY[level] }));
 
-  // practice quality & calm
-  { id: "save_chat", title: "Keep a memory", description: "Save a conversation with Sage so it remembers your progress.", xp: 25, minLevel: 1, event: "chat_saved", category: "practice" },
-  { id: "breathing", title: "Breathe it out", description: "Complete a guided breathing break (3 slow breaths).", xp: 20, minLevel: 1, event: "breathing_done", category: "calm" },
-  { id: "calm_pace", title: "Steady pace", description: "Finish a simulation speaking at a calm pace (110-160 words/min).", xp: 50, minLevel: 1, event: "calm_pace", category: "calm" },
-  { id: "example_answer", title: "Show, don't tell", description: "Give a concrete example in a simulation.", xp: 40, minLevel: 1, event: "example_given", category: "practice" },
-  // real-world outings (society)
-  { id: "solo_outing", title: "Out in the world", description: "Go to an outing (cinema, exhibition, market...) and check in.", xp: 80, minLevel: 1, event: "outing_done", category: "outing" },
-  { id: "share_outing", title: "Plan together", description: "Share an outing idea with one of your matches.", xp: 40, minLevel: 2, event: "outing_shared", category: "outing" },
-  { id: "match_outing", title: "Better together", description: "Do an outing with a match and check in.", xp: 120, minLevel: 2, event: "outing_with_match", category: "outing" },
-  // level 3: community events
-  { id: "event_rsvp", title: "Count me in", description: "Join a community event.", xp: 60, minLevel: 3, event: "event_join", category: "community" },
-  { id: "event_host", title: "Host it", description: "Create a community event others can join.", xp: 100, minLevel: 3, event: "event_create", category: "community" },
-  { id: "event_chat", title: "Hi, group!", description: "Write in a community event's group chat.", xp: 40, minLevel: 3, event: "event_message", category: "community" },
-  { id: "group_outing", title: "Group outing", description: "Go to an outing with a group and check in.", xp: 150, minLevel: 3, event: "outing_group", category: "outing" },
-  { id: "outing_reflect", title: "What went well?", description: "Think of your last outing: write down one thing that went better than expected.", xp: 25, minLevel: 2, event: null, category: "reflect" },
+export const CHALLENGES: Challenge[] = [
+  // ---------- Level 1 · easy: private, low-pressure practice ----------
+  ...tier(1, [
+    { id: "warmup_chat", title: "Warm-up with Sage", description: "Exchange 3 messages with Sage, your AI guide.", xp: 20, event: "chat_session", category: "practice" },
+    { id: "voice_chat", title: "Use your voice", description: "Send 3 voice replies to Sage instead of typing.", xp: 30, event: "chat_voice", category: "practice" },
+    { id: "breathing", title: "Breathe it out", description: "Complete a guided breathing break (3 slow breaths).", xp: 20, event: "breathing_done", category: "calm" },
+    { id: "save_chat", title: "Keep a memory", description: "Save a conversation with Sage so it remembers your progress.", xp: 25, event: "chat_saved", category: "practice" },
+    { id: "reflection", title: "Small win", description: "Write down one thing you did well today.", xp: 20, event: null, category: "reflect" },
+    { id: "smalltalk_sim", title: "Small talk", description: "Chat with someone new at a virtual meetup simulation.", xp: 40, event: "meeting_session:small_talk", category: "practice" },
+    { id: "interview_sim", title: "Interview rehearsal", description: "Complete a job interview simulation.", xp: 50, event: "meeting_session:job_interview", category: "practice" },
+    { id: "example_answer", title: "Show, don't tell", description: "Give a concrete example in a simulation.", xp: 40, event: "example_given", category: "practice" },
+    { id: "calm_session", title: "Stay grounded", description: "Finish a simulation with good posture and voice (average 60/100 or more).", xp: 40, event: "calm_session", category: "calm" },
+  ]),
+  // ---------- Level 2 · medium: first real contacts, outings, harder simulations ----------
+  ...tier(2, [
+    { id: "community_hello", title: "Say hello", description: "Post a message in a community room.", xp: 50, event: "community_message", category: "community" },
+    { id: "match_request", title: "Reach out", description: "Send or accept a match request.", xp: 50, event: "match_request", category: "connect" },
+    { id: "match_message", title: "First words", description: "Send a message to one of your matches.", xp: 60, event: "dm_message", category: "connect" },
+    { id: "share_outing", title: "Plan together", description: "Share an outing idea with one of your matches.", xp: 50, event: "outing_shared", category: "outing" },
+    { id: "solo_outing", title: "Out in the world", description: "Go to an outing (cinema, exhibition, market...) and check in.", xp: 80, event: "outing_done", category: "outing" },
+    { id: "presentation_sim", title: "One-minute pitch", description: "Present a topic you like in the presentation simulation.", xp: 70, event: "meeting_session:presentation", category: "practice" },
+    { id: "debate_sim", title: "Share an opinion", description: "Defend a point of view in a friendly debate simulation.", xp: 70, event: "meeting_session:debate", category: "practice" },
+    { id: "group_sim", title: "Group discussion", description: "Take part in a group discussion simulation.", xp: 70, event: "meeting_session:group_discussion", category: "practice" },
+    { id: "calm_pace", title: "Steady pace", description: "Finish a simulation speaking at a calm pace (110-160 words/min).", xp: 60, event: "calm_pace", category: "calm" },
+    { id: "outing_reflect", title: "What went well?", description: "Think of your last outing: write down one thing that went better than expected.", xp: 40, event: null, category: "reflect" },
+  ]),
+  // ---------- Level 3 · hard: groups, hosting, demanding performance ----------
+  ...tier(3, [
+    { id: "event_rsvp", title: "Count me in", description: "Join a community event.", xp: 100, event: "event_join", category: "community" },
+    { id: "event_host", title: "Host it", description: "Create a community event others can join.", xp: 150, event: "event_create", category: "community" },
+    { id: "event_chat", title: "Hi, group!", description: "Write in a community event's group chat.", xp: 80, event: "event_message", category: "community" },
+    { id: "event_join", title: "Weekly event", description: "Join this week's community event room and say something.", xp: 100, event: "community_event_message", category: "community" },
+    { id: "match_outing", title: "Better together", description: "Do an outing with a match and check in.", xp: 130, event: "outing_with_match", category: "outing" },
+    { id: "group_outing", title: "Group outing", description: "Go to an outing with a group and check in.", xp: 150, event: "outing_group", category: "outing" },
+    { id: "calm_master", title: "Calm and confident", description: "Finish a simulation with posture AND voice both at 75/100 or more.", xp: 120, event: "calm_session_strong", category: "calm" },
+    { id: "steady_session", title: "No pause needed", description: "Give 5 or more answers in one simulation with the coach on, without needing a calm break.", xp: 120, event: "steady_session", category: "practice" },
+  ]),
 ];
 
 /** Base XP for activities, granted whether or not a challenge is attached. */
@@ -71,7 +90,7 @@ export const BADGES: Badge[] = [
   { id: "first_words", title: "First words", description: "Finish a conversation with Sage.", icon: "message-circle" },
   { id: "interview_ready", title: "Interview ready", description: "Complete 3 interview simulations.", icon: "briefcase" },
   { id: "on_stage", title: "On stage", description: "Complete 3 presentation simulations.", icon: "presentation" },
-  { id: "calm_mind", title: "Calm mind", description: "Finish 3 simulations under your stress threshold.", icon: "leaf" },
+  { id: "calm_mind", title: "Calm mind", description: "Finish 3 simulations with good posture and voice (60/100 or more).", icon: "leaf" },
   { id: "streak_3", title: "3-day streak", description: "Be active 3 days in a row.", icon: "flame" },
   { id: "streak_7", title: "7-day streak", description: "Be active 7 days in a row.", icon: "flame" },
   { id: "level_2", title: "Ready to connect", description: "Unlock Level 2.", icon: "users" },
@@ -90,9 +109,9 @@ function hash(s: string) {
   return h >>> 0;
 }
 
-/** 4 daily challenges, deterministic per user + day, chosen among those unlocked at the user's level. */
+/** 4 daily challenges, deterministic per user + day, drawn from the user's own level (= difficulty) only. */
 export function dailyChallenges(user: User, date = today()): Challenge[] {
-  const eligible = CHALLENGES.filter((c) => c.minLevel <= user.level);
+  const eligible = CHALLENGES.filter((c) => c.minLevel === user.level);
   return [...eligible].sort((a, b) => hash(user.id + date + a.id) - hash(user.id + date + b.id)).slice(0, 4);
 }
 
@@ -102,46 +121,75 @@ function nextStreak(user: User, date: string) {
   return user.last_active_date === y.toISOString().slice(0, 10) ? user.streak + 1 : 1;
 }
 
-export interface ProgressDelta { xpGained: number; completed: Challenge[]; newBadges: Badge[]; user: User }
+export interface ProgressDelta { xpGained: number; completed: Challenge[]; awaiting: Challenge[]; newBadges: Badge[]; user: User }
 
 async function grant(user: User, xp: number) {
   const date = today();
   return db.updateUser(user.id, { xp: user.xp + xp, streak: nextStreak(user, date), last_active_date: date });
 }
 
-/** Record app events: grants activity XP, completes matching daily challenges, then awards badges. */
+/**
+ * Record app events: grants activity XP; a daily challenge matching the event becomes "awaiting_proof"
+ * (its XP is granted when the patient sends the photo proof); then badges are evaluated.
+ */
 export async function recordEvents(userId: string, events: string[]): Promise<ProgressDelta> {
   let user = (await db.getUserById(userId))!;
   const date = today();
-  const done = new Set((await db.listCompletions(userId)).filter((c) => c.date === date).map((c) => c.challenge_id));
-  const completed: Challenge[] = [];
+  const done = new Set((await db.listCompletions(userId)).filter((c) => c.date === date && c.status !== "rejected").map((c) => c.challenge_id));
+  const awaiting: Challenge[] = [];
   let xp = 0;
 
   for (const ev of events) xp += ACTIVITY_XP[ev] ?? ACTIVITY_XP[ev.split(":")[0]] ?? 0;
   for (const c of dailyChallenges(user, date)) {
     if (!c.event || done.has(c.id) || !events.includes(c.event)) continue;
-    await db.addCompletion({ id: uid(), user_id: userId, challenge_id: c.id, date, xp: c.xp, created_at: now() });
-    completed.push(c); xp += c.xp;
+    await db.addCompletion({ id: uid(), user_id: userId, challenge_id: c.id, date, xp: c.xp, created_at: now(), status: "awaiting_proof", proof_id: null });
+    awaiting.push(c);
   }
   if (xp > 0) user = await grant(user, xp);
   const newBadges = await evaluateBadges(user);
-  return { xpGained: xp, completed, newBadges, user };
+  return { xpGained: xp, completed: [], awaiting, newBadges, user };
 }
 
-export async function completeManual(user: User, challengeId: string): Promise<ProgressDelta | null> {
+const IMAGE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_IMAGE = 1_400_000; // characters of base64 (~1 MB)
+
+/** Validate a challenge with a photo proof: completes it, grants its XP. Manual challenges are validated directly. */
+export async function submitProof(user: User, challengeId: string, image: string, note?: string | null): Promise<ProgressDelta & { proofId: string }> {
+  if (typeof image !== "string" || !IMAGE_RE.test(image)) throw new HttpError(400, "Send a photo (JPEG, PNG or WebP)");
+  if (image.length > MAX_IMAGE) throw new HttpError(413, "Photo too large (max ~1 MB)");
   const date = today();
   const c = dailyChallenges(user, date).find((x) => x.id === challengeId);
-  if (!c || c.event) return null;
-  const done = (await db.listCompletions(user.id)).some((x) => x.date === date && x.challenge_id === c.id);
-  if (done) return null;
-  await db.addCompletion({ id: uid(), user_id: user.id, challenge_id: c.id, date, xp: c.xp, created_at: now() });
+  if (!c) throw new HttpError(404, "This challenge isn't in your challenges today");
+  const today_ = (await db.listCompletions(user.id)).filter((x) => x.date === date && x.challenge_id === c.id);
+  if (today_.some(isValidated)) throw new HttpError(409, "Already validated today");
+  let completion = today_.find((x) => x.status === "awaiting_proof");
+  if (!completion) {
+    if (c.event) throw new HttpError(400, "Do the challenge first: it becomes ready for a photo once the app sees it done");
+    completion = { id: uid(), user_id: user.id, challenge_id: c.id, date, xp: c.xp, created_at: now(), status: "awaiting_proof", proof_id: null };
+    await db.addCompletion(completion);
+  }
+  const proof: ChallengeProof = { id: uid(), user_id: user.id, challenge_id: c.id, completion_id: completion.id, date, image, note: note?.slice(0, 500) || null, status: "submitted", review_note: null, reviewed_at: null, created_at: now() };
+  await db.addProof(proof);
+  await db.updateCompletion(completion.id, { status: "completed", proof_id: proof.id });
   const updated = await grant(user, c.xp);
-  return { xpGained: c.xp, completed: [c], newBadges: await evaluateBadges(updated), user: updated };
+  return { xpGained: c.xp, completed: [c], awaiting: [], newBadges: await evaluateBadges(updated), user: updated, proofId: proof.id };
+}
+
+/** Doctor rejects a proof: the challenge is no longer validated and its XP is removed. */
+export async function rejectProof(proof: ChallengeProof, reviewNote: string | null) {
+  if (proof.status === "rejected") return;
+  await db.updateProof(proof.id, { status: "rejected", review_note: reviewNote, reviewed_at: now() });
+  const comp = (await db.listCompletions(proof.user_id)).find((c) => c.id === proof.completion_id);
+  if (comp && isValidated(comp)) {
+    await db.updateCompletion(comp.id, { status: "rejected" });
+    const u = await db.getUserById(proof.user_id);
+    if (u) await db.updateUser(u.id, { xp: Math.max(0, u.xp - comp.xp) });
+  }
 }
 
 export async function evaluateBadges(user: User): Promise<Badge[]> {
   const [owned, completions, practice, stress, matches, communityCount, outings, joined, events] = await Promise.all([
-    db.listBadges(user.id), db.listCompletions(user.id), db.listPracticeSessions(user.id),
+    db.listBadges(user.id), db.listCompletions(user.id).then((cs) => cs.filter(isValidated)), db.listPracticeSessions(user.id),
     db.listStressSessions(user.id), db.listMatches(user.id), db.countMessagesByUser(user.id, "community:"),
     db.listOutings(user.id), db.listEventsOfUser(user.id), db.listEvents("1970-01-01T00:00:00Z"),
   ]);
@@ -153,7 +201,7 @@ export async function evaluateBadges(user: User): Promise<Badge[]> {
     first_words: practice.some((p) => p.kind === "chat"),
     interview_ready: count("job_interview") >= 3,
     on_stage: count("presentation") >= 3,
-    calm_mind: stress.filter((s) => s.avg_score < Number(process.env.STRESS_THRESHOLD ?? 60)).length >= 3,
+    calm_mind: stress.filter((s) => (s.avg_posture != null || s.avg_voice != null) && s.avg_score >= 60).length >= 3,
     streak_3: user.streak >= 3,
     streak_7: user.streak >= 7,
     level_2: unlocked >= 2,

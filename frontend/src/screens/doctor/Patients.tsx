@@ -5,7 +5,7 @@ import { api } from "../../lib/api";
 import { Pill } from "../../components/Pill";
 import { LEVEL_INFO } from "../../lib/profile";
 
-type Row = { id: string; display_name: string; email: string; level: 1 | 2 | 3; xp: number; streak: number; last_active_date: string | null; created_at: string; stats: { simulations: number; avgStress: number | null } };
+type Row = { id: string; display_name: string; email: string; level: 1 | 2 | 3; xp: number; streak: number; last_active_date: string | null; created_at: string; stats: { simulations: number; avgPosture: number | null; avgVoice: number | null } };
 
 export default function Patients() {
   const [rows, setRows] = useState<Row[] | null>(null);
@@ -28,7 +28,7 @@ export default function Patients() {
         {rows && rows.length === 0 && <p className="muted">No patients yet. Create the first account after an appointment.</p>}
         <table className="table">
           {!!list?.length && (
-            <thead><tr><th>Patient</th><th>Level</th><th>XP</th><th>Streak</th><th>Simulations</th><th>Avg. stress</th><th>Last active</th></tr></thead>
+            <thead><tr><th>Patient</th><th>Level</th><th>XP</th><th>Streak</th><th>Simulations</th><th>Posture · voice</th><th>Last active</th></tr></thead>
           )}
           <tbody>
             {list?.map((r) => (
@@ -41,7 +41,7 @@ export default function Patients() {
                 <td>{r.xp}</td>
                 <td>{r.streak}</td>
                 <td>{r.stats.simulations}</td>
-                <td>{r.stats.avgStress ?? "—"}</td>
+                <td>{r.stats.avgPosture ?? "—"} · {r.stats.avgVoice ?? "—"}</td>
                 <td className="muted">{r.last_active_date ?? "never"}</td>
               </tr>
             ))}

@@ -1,154 +1,190 @@
 import { env } from "./env";
 
 /**
- * Stress estimation from webcam features, computed against the user's OWN neutral baseline.
+ * Composure coach: two separate scores, 0-100 where HIGHER IS BETTER.
  *
- * The browser runs MediaPipe (face landmarker with blendshapes + pose landmarker) and sends one
- * sample every ~200 ms. During the first seconds of a session we calibrate a personal baseline
- * (mean + std per feature). Afterwards every ~3 s window is scored: each feature's deviation from
- * baseline in the "stressed" direction becomes a z-score. Deviations within 1 std are ignored (normal
- * variation); the 3 strongest weighted signals are summed and mapped to 0-100 with a saturating curve,
- * so ONE clear sign (e.g. shoulders raised) is enough to raise the score, instead of being averaged away
- * by the features that stayed calm.
- * Speech adds two signals measured while the user talks: speaking rate (words/min) and filler words.
+ * POSTURE (webcam, MediaPipe face + pose + hands, computed in the browser, only numbers are sent):
+ *   - shoulders raised towards the ears  -> bad      | shoulders low and relaxed -> good
+ *   - hands closed / clenched (fists)    -> bad      | open hands while talking  -> good
+ *   - hand covering the face             -> strong stress sign, immediate calm break
+ *   - slouching / fidgeting              -> small penalty
+ *   Shoulders are compared with the person's OWN neutral baseline (calibrated at the start).
  *
+ * VOICE (microphone + live transcript, only while the person speaks):
+ *   - speaking fast (words/min)          -> bad
+ *   - repeating words ("I I I", "the the") -> bad
+ *   - very low or very high pitch, or pitch rising well above their own usual pitch -> bad
+ *   - very quiet (mumbling) or very loud -> bad
+ *   - filler words                       -> small penalty
+ *
+ * A calm break is suggested when either score drops below its alert level, or when the face is hidden.
  * This is a wellbeing nudge, not a medical measurement.
  */
+
 export interface StressSample {
-  t: number;              // ms timestamp
-  blink: number;          // 0..1 avg eyeBlinkLeft/Right
-  squint: number;         // 0..1 avg eyeSquint
-  browDown: number;       // 0..1 avg browDown (frowning)
-  mouthPress: number;     // 0..1 avg mouthPress + mouthRollLower (lip tension)
-  jawOpen: number;        // 0..1
-  shoulderGap: number;    // (shoulder midpoint y - ear midpoint y) / shoulder width. Smaller => shoulders raised
-  shoulderTilt: number;   // |left shoulder y - right shoulder y| / shoulder width
-  headDrop: number;       // (shoulder mid y - nose y) / shoulder width. Smaller => head dropped / slouching
-  motion: number;         // nose displacement since previous frame / shoulder width (fidgeting)
-  face: boolean;          // face detected
-  pose: boolean;          // shoulders detected
+  t: number;
+  // face (kept for compatibility, not scored)
+  blink: number; squint: number; browDown: number; mouthPress: number; jawOpen: number;
+  // posture
+  shoulderGap: number;    // (shoulder mid y - ear mid y) / shoulder width. Smaller => shoulders raised
+  shoulderTilt: number;
+  headDrop: number;       // smaller => slouching
+  motion: number;         // fidgeting
+  hands?: number;         // hands visible (0-2)
+  handOpen?: number | null; // 0 = fist .. 1 = open palm (mean of visible hands)
+  faceCovered?: boolean;  // a hand is over the face
+  face: boolean; pose: boolean;
 }
 
-type VisualFeature = "blinkRate" | "squint" | "browDown" | "mouthPress" | "shoulderGap" | "shoulderTilt" | "headDrop" | "motion";
-type Feature = VisualFeature | "speechRate" | "fillers";
+/** Measured while speaking (browser: Web Audio + live transcript). */
+export interface VoiceSignal {
+  speaking: boolean;
+  words: number; wpm: number | null; repetitions: number; fillers: number;
+  pitchHz: number | null;          // median fundamental frequency over the window
+  pitchBaselineHz: number | null;  // the person's usual pitch (first seconds of speech)
+  volumeDb: number | null;         // mean loudness while speaking, dBFS (-60 quiet .. 0 max)
+}
+
 type Stat = { mean: number; std: number };
-export type Baseline = Record<VisualFeature, Stat> & { samples: number; faceSamples?: number; poseSamples?: number };
-
-/** Measured by the browser while the user speaks (live transcript): pace and filler words. */
-export interface SpeechSignal { speaking: boolean; words: number; wpm: number | null; fillers: number }
-
-/** direction +1: higher than baseline = more stress; -1: lower = more stress */
-const FEATURES: Record<VisualFeature, { weight: number; dir: 1 | -1; floor: number; reason: string }> = {
-  blinkRate:    { weight: 1.2, dir: 1,  floor: 6,     reason: "You're blinking faster than usual" },
-  squint:       { weight: 0.6, dir: 1,  floor: 0.05,  reason: "Your eyes look tense" },
-  browDown:     { weight: 0.8, dir: 1,  floor: 0.05,  reason: "Your brow is furrowed" },
-  mouthPress:   { weight: 1.0, dir: 1,  floor: 0.05,  reason: "Your lips/jaw look tight" },
-  shoulderGap:  { weight: 1.4, dir: -1, floor: 0.03,  reason: "Your shoulders are raised" },
-  shoulderTilt: { weight: 0.5, dir: 1,  floor: 0.03,  reason: "Your posture is uneven" },
-  headDrop:     { weight: 0.8, dir: -1, floor: 0.04,  reason: "You're leaning in / slouching" },
-  motion:       { weight: 0.9, dir: 1,  floor: 0.004, reason: "You're fidgeting more than usual" },
-};
-
-const TIPS: Record<Feature | "default", string> = {
-  speechRate: "You're speaking quickly. Let's pause: breathe in for four, out for six, then finish your sentence slowly. There's no rush.",
-  fillers: "Let's pause for a breath. A short silence is better than 'um': take your time to find the words.",
-  blinkRate: "Let your eyes rest for a moment. Soften your gaze and take a slow breath in for four, out for six.",
-  squint: "Relax the muscles around your eyes. Breathe in slowly, and let your face soften as you breathe out.",
-  browDown: "Try relaxing your forehead. A slow breath in… and out. You're doing fine.",
-  mouthPress: "Unclench your jaw and let your lips part slightly. Breathe in for four, out for six.",
-  shoulderGap: "Let your shoulders drop away from your ears. Roll them back once, and breathe out slowly.",
-  shoulderTilt: "Sit evenly with both feet on the floor. Take one calm breath.",
-  headDrop: "Sit back a little and lengthen your neck. Take a calm breath — there's no rush.",
-  motion: "Rest your hands for a moment. Take one slow breath — pausing before you speak is completely fine.",
-  default: "Take a slow breath in for four seconds, and out for six. There's no rush — keep calm, you're doing well.",
-};
+export type Baseline = { shoulderGap: Stat; headDrop: Stat; motion: Stat; samples: number; poseSamples: number; faceSamples: number };
 
 const mean = (a: number[]) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0);
 const std = (a: number[]) => { const m = mean(a); return Math.sqrt(mean(a.map((x) => (x - m) ** 2))); };
-
-/** Blinks per minute: count rising edges over 0.5 in the blink signal. */
-function blinkRate(samples: StressSample[]) {
-  if (samples.length < 2) return 0;
-  let blinks = 0;
-  for (let i = 1; i < samples.length; i++) if (samples[i - 1].blink < 0.5 && samples[i].blink >= 0.5) blinks++;
-  const minutes = Math.max((samples[samples.length - 1].t - samples[0].t) / 60000, 1 / 60);
-  return blinks / minutes;
-}
-
-function featureValues(samples: StressSample[]): Record<Exclude<VisualFeature, "blinkRate">, number[]> {
-  const face = samples.filter((s) => s.face), pose = samples.filter((s) => s.pose);
-  return {
-    squint: face.map((s) => s.squint), browDown: face.map((s) => s.browDown), mouthPress: face.map((s) => s.mouthPress),
-    shoulderGap: pose.map((s) => s.shoulderGap), shoulderTilt: pose.map((s) => s.shoulderTilt),
-    headDrop: pose.map((s) => s.headDrop), motion: face.map((s) => s.motion),
-  };
-}
+const stat = (a: number[], floor: number): Stat => ({ mean: mean(a), std: Math.min(Math.max(std(a), floor), floor * 3) });
+const clamp = (n: number, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, n));
 
 export function calibrate(samples: StressSample[]): Baseline {
-  const v = featureValues(samples);
-  // split calibration into ~3 s chunks to estimate the natural variation of blink rate
-  const chunks: number[] = [];
-  for (let i = 0; i < samples.length; i += 15) chunks.push(blinkRate(samples.slice(i, i + 15)));
-  const b = { samples: samples.length, faceSamples: samples.filter((s) => s.face).length, poseSamples: samples.filter((s) => s.pose).length } as Baseline;
-  b.blinkRate = { mean: blinkRate(samples), std: std(chunks) };
-  for (const k of Object.keys(v) as (keyof typeof v)[]) b[k] = { mean: mean(v[k]), std: std(v[k]) };
-  return b;
-}
-
-export interface StressResult {
-  score: number; alert: boolean; threshold: number;
-  reasons: string[]; tip: string | null;
-  contributions: Partial<Record<Feature, number>>;
-  tracking: { face: boolean; pose: boolean };
-}
-
-const SPEECH_WEIGHT = { speechRate: 1.1, fillers: 0.7 };
-const MAX_STD_FACTOR = 3; // a fidgety calibration must not make the detector blind
-
-export function analyze(baseline: Baseline, samples: StressSample[], speech?: SpeechSignal | null): StressResult {
-  const v = featureValues(samples);
-  const current: Partial<Record<VisualFeature, number | null>> = { blinkRate: v.squint.length ? blinkRate(samples) : null };
-  for (const k of Object.keys(v) as (keyof typeof v)[]) current[k] = v[k].length ? mean(v[k]) : null;
-
-  const contributions: Partial<Record<Feature, number>> = {};
-  const effective: [Feature, number][] = [];
-  for (const [k, cfg] of Object.entries(FEATURES) as [VisualFeature, (typeof FEATURES)[VisualFeature]][]) {
-    const x = current[k];
-    const base = baseline[k];
-    if (x == null || !base) continue;
-    const sd = Math.min(Math.max(base.std, cfg.floor), cfg.floor * MAX_STD_FACTOR);
-    const z = Math.min(4, Math.max(0, (cfg.dir * (x - base.mean)) / sd));
-    contributions[k] = Math.round(z * 100) / 100;
-    effective.push([k, cfg.weight * Math.max(0, z - 1)]);
-  }
-
-  // speech: absolute references (calm conversational pace is ~120-150 words/min)
-  const speechReasons: Partial<Record<Feature, string>> = {};
-  if (speech?.speaking && speech.words >= 6 && speech.wpm) {
-    const z = Math.min(4, Math.max(0, (speech.wpm - 150) / 20));
-    contributions.speechRate = Math.round(z * 100) / 100;
-    effective.push(["speechRate", SPEECH_WEIGHT.speechRate * Math.max(0, z - 1)]);
-    speechReasons.speechRate = `You're speaking fast (${speech.wpm} words/min)`;
-  }
-  if (speech?.speaking && speech.words >= 10) {
-    const rate = speech.fillers / speech.words;
-    const z = Math.min(4, Math.max(0, (rate - 0.03) / 0.025));
-    contributions.fillers = Math.round(z * 100) / 100;
-    effective.push(["fillers", SPEECH_WEIGHT.fillers * Math.max(0, z - 1)]);
-    speechReasons.fillers = `Many filler words (${speech.fillers} in ${speech.words} words)`;
-  }
-
-  const top = effective.sort((a, b) => b[1] - a[1]).slice(0, 3);
-  const sum = top.reduce((a, [, e]) => a + e, 0);
-  const score = Math.round(100 * (1 - Math.exp(-sum / 3)));
-  const ranked = (Object.entries(contributions) as [Feature, number][]).filter(([, z]) => z >= 1.5).sort((a, b) => b[1] - a[1]);
-  const alert = score >= env.stressThreshold;
-  const reason = (k: Feature) => speechReasons[k] ?? FEATURES[k as VisualFeature]?.reason ?? k;
+  const pose = samples.filter((s) => s.pose), face = samples.filter((s) => s.face);
   return {
-    score, alert, threshold: env.stressThreshold,
-    reasons: ranked.slice(0, 3).map(([k]) => reason(k)),
-    tip: alert ? TIPS[ranked[0]?.[0] ?? "default"] : null,
-    contributions,
-    tracking: { face: samples.some((s) => s.face), pose: samples.some((s) => s.pose) },
+    shoulderGap: stat(pose.map((s) => s.shoulderGap), 0.03),
+    headDrop: stat(pose.map((s) => s.headDrop), 0.04),
+    motion: stat(face.map((s) => s.motion), 0.004),
+    samples: samples.length, poseSamples: pose.length, faceSamples: face.length,
   };
+}
+
+export interface Axis { score: number | null; reasons: string[]; positives: string[] }
+export interface StressResult {
+  posture: Axis; voice: Axis;
+  alert: boolean; faceCovered: boolean;
+  alertBelow: { posture: number; voice: number };
+  reasons: string[];          // what to work on now (both axes)
+  tip: string | null;
+  tracking: { face: boolean; pose: boolean; hands: boolean };
+}
+
+function postureAxis(b: Baseline | null, samples: StressSample[]): Axis & { faceCovered: boolean } {
+  const pose = samples.filter((s) => s.pose), face = samples.filter((s) => s.face);
+  const reasons: string[] = [], positives: string[] = [];
+  const covered = samples.length > 0 && samples.filter((s) => s.faceCovered).length / samples.length >= 0.3;
+  if (!pose.length && !face.length && !covered) return { score: null, reasons, positives, faceCovered: false };
+  let score = 85;
+
+  if (b && pose.length && b.poseSamples >= 5) {
+    // shoulders: z > 0 means raised compared with the person's own neutral
+    const z = (b.shoulderGap.mean - mean(pose.map((s) => s.shoulderGap))) / b.shoulderGap.std;
+    if (z > 1) { score -= Math.min(45, (z - 1) * 15); reasons.push(z > 2.5 ? "Shoulders very raised" : "Shoulders raised"); }
+    else if (z < -0.5) { score += 10; positives.push("Shoulders low and relaxed"); }
+    const slouch = (b.headDrop.mean - mean(pose.map((s) => s.headDrop))) / b.headDrop.std;
+    if (slouch > 2) { score -= Math.min(10, (slouch - 2) * 5); reasons.push("Slouching"); }
+  }
+  if (b && face.length && b.faceSamples >= 5) {
+    const fidget = (mean(face.map((s) => s.motion)) - b.motion.mean) / b.motion.std;
+    if (fidget > 2.5) { score -= Math.min(10, (fidget - 2.5) * 4); reasons.push("Fidgeting"); }
+  }
+
+  // hands
+  const withHands = samples.filter((s) => (s.hands ?? 0) > 0 && s.handOpen != null && !s.faceCovered);
+  if (withHands.length >= Math.max(3, samples.length * 0.25)) {
+    const open = mean(withHands.map((s) => s.handOpen!));
+    if (open < 0.35) { score -= 25; reasons.push("Hands closed / clenched"); }
+    else if (open > 0.6) { score += 10; positives.push("Open hands"); }
+  }
+
+  if (covered) { score -= 60; reasons.unshift("Hiding the face with a hand"); }
+  return { score: Math.round(clamp(score)), reasons, positives, faceCovered: covered };
+}
+
+function voiceAxis(v?: VoiceSignal | null): Axis {
+  const reasons: string[] = [], positives: string[] = [];
+  if (!v?.speaking) return { score: null, reasons, positives };
+  let score = 90;
+  let measured = false;
+
+  if (v.wpm && v.words >= 6) {
+    measured = true;
+    if (v.wpm > 165) { score -= Math.min(40, (v.wpm - 165) * 0.8); reasons.push(`Speaking fast (${v.wpm} words/min)`); }
+    else if (v.wpm >= 110) positives.push("Calm pace");
+  }
+  if (v.words >= 5) {
+    measured = true;
+    const per100 = (v.repetitions / v.words) * 100;
+    if (v.repetitions >= 1 && per100 >= 3) { score -= Math.min(30, per100 * 3); reasons.push(`Repeating words (${v.repetitions}×)`); }
+    if (v.fillers >= 3 && v.fillers / v.words > 0.06) { score -= 10; reasons.push(`Filler words (${v.fillers})`); }
+  }
+  if (v.pitchHz) {
+    measured = true;
+    const base = v.pitchBaselineHz;
+    if (v.pitchHz < 80) { score -= Math.min(25, (80 - v.pitchHz) * 1.2); reasons.push("Very low tone"); }
+    else if (v.pitchHz > 300) { score -= Math.min(35, (v.pitchHz - 300) * 0.4); reasons.push("Very high-pitched tone"); }
+    else if (base && v.pitchHz > base * 1.25) { score -= Math.min(30, ((v.pitchHz / base) - 1.25) * 120 + 10); reasons.push("Voice higher than usual (tense)"); }
+    else if (base && v.pitchHz < base * 0.75) { score -= 10; reasons.push("Voice lower than usual"); }
+    else if (base) positives.push("Steady tone");
+  }
+  if (v.volumeDb != null) {
+    measured = true;
+    if (v.volumeDb < -45) { score -= Math.min(25, (-45 - v.volumeDb) * 2); reasons.push("Speaking very quietly"); }
+    else if (v.volumeDb > -8) { score -= 15; reasons.push("Speaking very loudly"); }
+  }
+  return { score: measured ? Math.round(clamp(score)) : null, reasons, positives };
+}
+
+const TIPS = {
+  face: "You covered your face, which usually means it's a lot right now. That's okay. Let's pause: breathe in for four, out for six.",
+  shoulders: "Let your shoulders drop away from your ears. Roll them back once, and breathe out slowly.",
+  hands: "Open your hands and rest them on your lap or the table, palms relaxed. Take a slow breath.",
+  fast: "You're speaking quickly. Pause, breathe in for four and out for six, then continue slowly.",
+  repeat: "Take a breath before the next sentence. It's fine to pause and find the words.",
+  pitch: "Your voice is tense. Breathe out slowly, drop your shoulders, and let your voice come from lower down.",
+  quiet: "Take a breath and speak a little louder: your words deserve to be heard.",
+  default: "Take a slow breath in for four seconds, and out for six. There's no rush.",
+};
+
+export function analyze(baseline: Baseline | null, samples: StressSample[], voice?: VoiceSignal | null): StressResult {
+  const p = postureAxis(baseline, samples);
+  const v = voiceAxis(voice);
+  const alertBelow = { posture: env.postureAlert, voice: env.voiceAlert };
+  const lowPosture = p.score != null && p.score < alertBelow.posture;
+  const lowVoice = v.score != null && v.score < alertBelow.voice;
+  const alert = p.faceCovered || lowPosture || lowVoice;
+
+  let tip: string | null = null;
+  if (alert) {
+    const r = [...p.reasons, ...v.reasons].join(" ").toLowerCase();
+    tip = p.faceCovered ? TIPS.face
+      : lowVoice && /fast/.test(r) ? TIPS.fast
+        : lowVoice && /repeat/.test(r) ? TIPS.repeat
+          : lowVoice && /tone|voice/.test(r) ? TIPS.pitch
+            : lowVoice && /quiet/.test(r) ? TIPS.quiet
+              : /shoulder/.test(r) ? TIPS.shoulders
+                : /hands/.test(r) ? TIPS.hands : TIPS.default;
+  }
+  return {
+    posture: { score: p.score, reasons: p.reasons, positives: p.positives },
+    voice: v,
+    alert, faceCovered: p.faceCovered, alertBelow,
+    reasons: [...p.reasons, ...v.reasons].slice(0, 4),
+    tip,
+    tracking: { face: samples.some((s) => s.face), pose: samples.some((s) => s.pose), hands: samples.some((s) => (s.hands ?? 0) > 0) },
+  };
+}
+
+/** Averages for a session timeline ({t, posture, voice}). */
+export function summarise(timeline: { posture: number | null; voice: number | null }[]) {
+  const ps = timeline.map((x) => x.posture).filter((x): x is number => x != null);
+  const vs = timeline.map((x) => x.voice).filter((x): x is number => x != null);
+  const avgPosture = ps.length ? Math.round(mean(ps)) : null;
+  const avgVoice = vs.length ? Math.round(mean(vs)) : null;
+  const overall = timeline.map((x) => (x.posture != null && x.voice != null ? (x.posture + x.voice) / 2 : x.posture ?? x.voice)).filter((x): x is number => x != null);
+  return { avgPosture, avgVoice, avgOverall: overall.length ? Math.round(mean(overall)) : null, lowest: overall.length ? Math.round(Math.min(...overall)) : null };
 }

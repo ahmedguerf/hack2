@@ -30,6 +30,12 @@ export const supabaseRepo: Repo = {
   async addCompletion(c) { ok(await sb().from("challenge_completions").insert(c)); },
   async listCompletions(userId) { return ok(await sb().from("challenge_completions").select().eq("user_id", userId)) ?? []; },
 
+  async updateCompletion(id, patch) { ok(await sb().from("challenge_completions").update(patch).eq("id", id)); },
+  async addProof(p) { ok(await sb().from("challenge_proofs").insert(p)); },
+  async getProof(id) { return ok(await sb().from("challenge_proofs").select().eq("id", id).maybeSingle()); },
+  async listProofs(userId, limit) { return ok(await sb().from("challenge_proofs").select().eq("user_id", userId).order("created_at", { ascending: false }).limit(limit)) ?? []; },
+  async updateProof(id, patch) { ok(await sb().from("challenge_proofs").update(patch).eq("id", id)); },
+
   async addBadge(b) { ok(await sb().from("user_badges").insert(b)); },
   async listBadges(userId) { return ok(await sb().from("user_badges").select().eq("user_id", userId)) ?? []; },
 

@@ -14,5 +14,5 @@ export const POST = route(async (req: Request) => {
   const session = { id: uid(), user_id: me.id, kind: "chat" as const, scenario: "sage", transcript: clean, feedback: { ...summary }, avg_stress: null, created_at: now() };
   await db.addPracticeSession(session);
   const p = await recordEvents(me.id, ["chat_saved"]);
-  return json({ saved: true, session: { id: session.id, created_at: session.created_at, ...summary, messages: clean.length }, newBadges: p.newBadges, progress: { xpGained: p.xpGained, completed: p.completed, newBadges: p.newBadges } });
+  return json({ saved: true, session: { id: session.id, created_at: session.created_at, ...summary, messages: clean.length }, newBadges: p.newBadges, progress: { xpGained: p.xpGained, completed: p.completed, awaiting: p.awaiting, newBadges: p.newBadges } });
 });

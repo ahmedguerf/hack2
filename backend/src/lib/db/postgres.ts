@@ -67,6 +67,11 @@ export const postgresRepo: Repo = {
 
   async addCompletion(c) { await insert("challenge_completions", c); },
   listCompletions: (userId) => q("select * from challenge_completions where user_id = $1", [userId]),
+  async updateCompletion(id, patch) { await update("challenge_completions", id, patch); },
+  async addProof(p) { await insert("challenge_proofs", p); },
+  async getProof(id) { return one(await q("select * from challenge_proofs where id = $1", [id])); },
+  listProofs: (userId, limit) => q("select * from challenge_proofs where user_id = $1 order by created_at desc limit $2", [userId, limit]),
+  async updateProof(id, patch) { await update("challenge_proofs", id, patch); },
 
   async addBadge(b) { await insert("user_badges", b); },
   listBadges: (userId) => q("select * from user_badges where user_id = $1", [userId]),

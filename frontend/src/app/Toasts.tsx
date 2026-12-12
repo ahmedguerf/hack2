@@ -17,6 +17,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const progress = useCallback((p?: ProgressDelta | null) => {
     if (!p) return;
     p.completed?.forEach((c) => toast(`Challenge complete: ${c.title} (+${c.xp} XP)`, "challenge"));
+    p.awaiting?.forEach((c) => toast(`Challenge done: ${c.title}. Add a photo in Challenges to validate it (+${c.xp} XP)`, "challenge"));
     p.newBadges?.forEach((b) => toast(`New badge unlocked: ${b.title}`, "badge"));
     if (p.xpGained && !p.completed?.length) toast(`+${p.xpGained} XP`, "xp");
     window.dispatchEvent(new Event("reconnect:progress"));

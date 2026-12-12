@@ -23,7 +23,7 @@ export default function DirectChat() {
           <h1 className="page-title">{data?.other.display_name ?? "Conversation"}</h1>
           <p className="page-sub">Take your time to reply — there's no rush here.</p>
         </div>
-        {data && <Pill tone="mist">Both at Level {data.other.level}</Pill>}
+        {data && <Pill tone="mist">Level {data.other.level}</Pill>}
       </div>
       <div className="card" style={{ height: "calc(100vh - 190px)", minHeight: 400 }}>
         {error ? <p className="error">{error}</p> : data && (

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { Repo, User, ChallengeCompletion, UserBadge, PracticeSession, StressSession, Match, Message, Level, CommunityEvent, EventParticipant, Outing } from "../types";
+import type { Repo, User, ChallengeCompletion, UserBadge, PracticeSession, StressSession, Match, Message, Level, CommunityEvent, EventParticipant, Outing, ChallengeProof } from "../types";
 
 /**
  * Local JSON-file store (used when Supabase isn't configured).
@@ -11,9 +11,9 @@ interface Shape {
   users: User[]; completions: ChallengeCompletion[]; badges: UserBadge[];
   practice_sessions: PracticeSession[]; stress_sessions: StressSession[];
   matches: Match[]; messages: Message[];
-  events: CommunityEvent[]; event_participants: EventParticipant[]; outings: Outing[];
+  events: CommunityEvent[]; event_participants: EventParticipant[]; outings: Outing[]; proofs: ChallengeProof[];
 }
-const EMPTY: Shape = { users: [], completions: [], badges: [], practice_sessions: [], stress_sessions: [], matches: [], messages: [], events: [], event_participants: [], outings: [] };
+const EMPTY: Shape = { users: [], completions: [], badges: [], practice_sessions: [], stress_sessions: [], matches: [], messages: [], events: [], event_participants: [], outings: [], proofs: [] };
 const FILE = path.join(process.cwd(), "data", "db.json");
 
 function load(): Shape {
@@ -48,6 +48,11 @@ export const jsonRepo: Repo = {
 
   async addCompletion(c) { mutate((d) => { d.completions.push(c); }); },
   async listCompletions(userId) { return load().completions.filter((c) => c.user_id === userId); },
+  async updateCompletion(id, patch) { mutate((d) => { const c = d.completions.find((x) => x.id === id); if (c) Object.assign(c, patch); }); },
+  async addProof(p) { mutate((d) => { d.proofs.push(p); }); },
+  async getProof(id) { return load().proofs.find((p) => p.id === id) ?? null; },
+  async listProofs(userId, limit) { return load().proofs.filter((p) => p.user_id === userId).sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, limit); },
+  async updateProof(id, patch) { mutate((d) => { const p = d.proofs.find((x) => x.id === id); if (p) Object.assign(p, patch); }); },
 
   async addBadge(b) { mutate((d) => { d.badges.push(b); }); },
   async listBadges(userId) { return load().badges.filter((b) => b.user_id === userId); },
