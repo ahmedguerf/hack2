@@ -1,0 +1,29 @@
+:root {
+  /* colors (from Figma variables) */
+  --primary-ink: #1f2024;
+  --surface-white: #ffffff;
+  --border-subtle: #dce7f2;
+  --text-primary: #1f2024;
+  --text-secondary: #7d8794;
+  --accent-blue: #4da3fe;
+  --accent-blue-soft: #e3f0fe;
+  --surface-mist: #eaf2fa;
+  --surface-sky-tint: #f2f8fe;
+  --accent-blue-light: #9ccbff;
+
+  /* shadows */
+  --shadow-soft: 0 8px 24px 0 #245c5214, 0 1px 2px 0 #245c520f;
+
+  /* radii */
+  --radius-pill: 999px;
+  --radius-icon-tile: 12px;
+
+  /* fonts */
+  --font-ui: "Inter", system-ui, sans-serif;
+  --font-display: "Manrope", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { font-family: var(--font-ui); color: var(--text-primary); -webkit-font-smoothing: antialiased; }
+p, h1 { margin: 0; }

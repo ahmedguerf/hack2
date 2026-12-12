@@ -1,0 +1,33 @@
+{
+  "name": "reconnect-ai-backend",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build:server": "esbuild server.ts --bundle --platform=node --format=cjs --packages=external --outfile=dist/server.cjs",
+    "dev": "npm run build:server && node dist/server.cjs",
+    "build": "next build && npm run build:server",
+    "start": "cross-env NODE_ENV=production node dist/server.cjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.4",
+    "bcryptjs": "^2.4.3",
+    "dotenv": "^16.4.5",
+    "jose": "^5.9.6",
+    "next": "^15.0.3",
+    "pg": "^8.23.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^22.9.0",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^18.3.12",
+    "cross-env": "^7.0.3",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.6.3"
+  }
+}

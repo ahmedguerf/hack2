@@ -1,0 +1,29 @@
+/* Button — pill */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 13px 24px; border-radius: var(--radius-pill);
+  font: 600 13px/18px var(--font-ui); white-space: nowrap; cursor: pointer;
+  border: 1px solid transparent;
+}
+.btn--primary { background: var(--primary-ink); color: var(--surface-white); }
+.btn--secondary { background: var(--surface-white); color: var(--primary-ink); border-color: var(--border-subtle); }
+
+/* Logo */
+.logo { display: flex; align-items: center; gap: 10px; }
+.logo__mark { width: 32px; height: 32px; display: block; }
+.logo__word { font: 800 17px/normal var(--font-display); letter-spacing: 0.34px; color: var(--text-primary); }
+.logo__ai { font: 700 17px/normal var(--font-display); color: var(--accent-blue); }
+
+/* Pill */
+.pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: var(--radius-pill);
+  font: 600 13px/18px var(--font-ui); white-space: pre; color: var(--primary-ink);
+  background: var(--surface-white);
+}
+.pill--ink { background: var(--primary-ink); color: var(--surface-white); }
+.pill--soft { background: var(--accent-blue-soft); }
+.icon { display: block; flex-shrink: 0; }
+.btn--ghost { background: transparent; color: var(--primary-ink); }
+.pill--mist { background: var(--surface-mist); color: var(--text-secondary); }
+.pill--sky { background: var(--surface-sky-tint); color: var(--text-secondary); }

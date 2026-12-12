@@ -1,0 +1,33 @@
+.welcome {
+  min-height: 100vh; display: flex; flex-direction: column;
+  background: linear-gradient(to bottom, #eef6fd 0%, #ddebf8 55%, #cce0f3 100%);
+}
+.welcome__nav { display: flex; align-items: center; gap: 24px; padding: 24px 48px; }
+.welcome__nav-spacer { flex: 1; height: 1px; }
+.welcome__help { display: flex; align-items: center; gap: 6px; font: 500 14px/20px var(--font-ui); color: var(--text-secondary); }
+
+.welcome__content {
+  flex: 1; display: flex; align-items: center; justify-content: center; gap: 64px;
+  padding: 0 96px 72px 120px;
+}
+.welcome__copy { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 28px; }
+.welcome__title { font: 700 64px/72px var(--font-display); letter-spacing: -1.28px; }
+.welcome__lead { font: 600 18px/26px var(--font-display); color: var(--text-secondary); max-width: 600px; }
+.welcome__actions { display: flex; gap: 12px; }
+
+.welcome__features { display: flex; gap: 28px; padding-top: 16px; }
+.feature { display: flex; align-items: center; gap: 10px; }
+.feature__tile { display: flex; padding: 10px; border-radius: var(--radius-icon-tile); background: var(--surface-white); }
+.feature__title { font: 600 13px/18px var(--font-ui); }
+.feature__sub { font: 400 13px/20px var(--font-ui); color: var(--text-secondary); }
+
+.hero { position: relative; flex-shrink: 0; width: 560px; height: 600px; display: flex; flex-direction: column; align-items: center; justify-content: center; overflow: clip; }
+.hero__ellipse { position: absolute; left: 10px; top: 20px; width: 540px; height: 540px; }
+.hero__illustration { width: 500px; height: 416.667px; position: relative; flex-shrink: 0; }
+.hero__levels { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-radius: var(--radius-pill); background: var(--surface-white); box-shadow: var(--shadow-soft); position: relative; }
+
+@media (max-width: 1100px) {
+  .welcome__content { flex-direction: column; padding: 24px; }
+  .hero { width: 100%; max-width: 560px; }
+  .welcome__features { flex-wrap: wrap; }
+}
